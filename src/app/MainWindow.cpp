@@ -233,6 +233,12 @@ void MainWindow::buildUi()
 		row->addWidget(m_hashBtn);
 		row->addWidget(m_selectBtn);
 		v->addLayout(row);
+		// The buttons beside the combo boxes take the combo box height, square for the icon buttons
+		m_device->ensurePolished();
+		const int h = m_device->sizeHint().height();
+		m_saveBtn->setFixedSize(h, h);
+		m_hashBtn->setFixedSize(h, h);
+		m_selectBtn->setFixedHeight(h);
 	}
 	m_imageOptionRow = new QWidget;
 	{
@@ -285,7 +291,7 @@ void MainWindow::buildUi()
 	m_advDrive = new QWidget;
 	{
 		auto* a = new QVBoxLayout(m_advDrive);
-		a->setContentsMargins(16, 0, 0, 0);
+		a->setContentsMargins(13, 0, 0, 0);
 		m_listUsbHdd = new QCheckBox(tr("List USB Hard Drives"));
 		m_oldBiosFixes = new QCheckBox(tr("Add fixes for old BIOSes (extra partition, align, etc.)"));
 		m_oldBiosFixes->setToolTip(tr("Not available yet in isoLX"));
@@ -325,7 +331,18 @@ void MainWindow::buildUi()
 	m_advFormat = new QWidget;
 	{
 		auto* a = new QGridLayout(m_advFormat);
-		a->setContentsMargins(16, 0, 0, 0);
+		a->setContentsMargins(0, 0, 0, 0);
+		a->setHorizontalSpacing(16);
+		a->setColumnStretch(0, 1);
+		a->setColumnStretch(1, 1);
+		// Indented like the advanced drive properties, without moving the second column
+		auto indent = [](QWidget* w) {
+			auto* box = new QWidget;
+			auto* l = new QHBoxLayout(box);
+			l->setContentsMargins(13, 0, 0, 0);
+			l->addWidget(w);
+			return box;
+		};
 		m_quick = new QCheckBox(tr("Quick format"));
 		m_quick->setChecked(true);
 		m_extLabel = new QCheckBox(tr("Create extended label and icon files"));
@@ -343,9 +360,9 @@ void MainWindow::buildUi()
 		connect(m_passes, &QComboBox::currentIndexChanged, this, [this](int i) {
 			m_passes->setToolTip(badBlocksPatternTip(std::max(i, 0)));
 		});
-		a->addWidget(m_quick, 0, 0, 1, 2);
-		a->addWidget(m_extLabel, 1, 0, 1, 2);
-		a->addWidget(m_badBlocks, 2, 0);
+		a->addWidget(indent(m_quick), 0, 0, 1, 2);
+		a->addWidget(indent(m_extLabel), 1, 0, 1, 2);
+		a->addWidget(indent(m_badBlocks), 2, 0);
 		a->addWidget(m_passes, 2, 1);
 	}
 	m_advFormat->setVisible(false);

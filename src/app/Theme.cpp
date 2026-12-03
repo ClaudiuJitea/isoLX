@@ -159,7 +159,7 @@ QToolButton::menu-indicator { image: none; width: 0; }
 QToolButton#iconButton { border: 1px solid #3f3f3f; background: #2e2e2e; padding: 6px; }
 QToolButton#iconButton:hover { border-color: #525252; background: #363636; }
 QToolButton#iconButton:disabled { border-color: #353535; background: #282828; }
-QToolButton#disclosure { color: #9f9f9f; padding: 3px 6px 3px 2px; }
+QToolButton#disclosure { color: #9f9f9f; border: none; padding: 3px 6px 3px 0; margin-left: -5px; }
 QToolButton#disclosure:hover { color: #efefef; background: transparent; }
 QToolButton#disclosure:checked { background: transparent; }
 
