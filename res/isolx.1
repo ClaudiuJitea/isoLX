@@ -1,0 +1,93 @@
+.\" isoLX manual page
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH ISOLX 1 "December 2026" "isoLX 1.0.0" "User Commands"
+.SH NAME
+isolx \- create bootable USB drives from ISO and disk images
+.SH SYNOPSIS
+.B isolx
+[\fIOPTIONS\fR] [\fIIMAGE\fR]
+.SH DESCRIPTION
+.B isolx
+is a Linux port of Rufus. It formats USB drives and makes them bootable from ISO images
+(Linux distributions, Windows installers, rescue disks), raw and compressed disk images
+(.img, .gz, .xz, .zst, .bz2, .lzma, .zip, VHD, VHDX), FreeDOS or Syslinux.
+.PP
+The window runs as the current user. Writing to a drive is done by
+.BR isolx-helper ,
+which is started as root through
+.BR pkexec (1)
+for each operation, after an administrator password prompt.
+.SH OPTIONS
+.TP
+.BR \-i ", " \-\-iso " " \fIFILE\fR
+Select \fIFILE\fR at startup (same as the \fIIMAGE\fR argument).
+.TP
+.BR \-d ", " \-\-device " " \fIDEVICE\fR
+Select \fIDEVICE\fR (for example \fI/dev/sdb\fR) at startup, if it is listed.
+.TP
+.BR \-l ", " \-\-log
+Open the log window at startup.
+.TP
+.BI \-\-lang " CODE"
+Use the language \fICODE\fR (for example \fIfr-FR\fR) instead of the saved one or the
+one matching the system locale.
+.TP
+.B \-\-verbose
+Verbose log, also printed on standard error.
+.TP
+.BR \-h ", " \-\-help
+Show the options and exit.
+.TP
+.BR \-v ", " \-\-version
+Show the version and exit.
+.SH KEYBOARD SHORTCUTS
+.TP
+.B Ctrl+L
+Show the log.
+.TP
+.B F5
+Refresh the device list.
+.TP
+.B Alt+F
+List USB hard drives (the same as the checkbox in the advanced drive properties).
+.TP
+.B Alt+E
+Allow dual UEFI/BIOS mode for Windows images (MBR).
+.TP
+.B Alt+A
+Use the isoLX MBR, which can fall back to the next disk, or a standard one.
+.TP
+.B Alt+B
+Fake drive detection (devices that report more capacity than they have).
+.TP
+.B Ctrl+Alt+Z
+Zero the whole drive at the next START.
+.SH FILES
+.TP
+.I ~/.config/isoLX/isoLX.conf
+Settings: language, update policy, last options.
+.TP
+.I ~/.local/share/isolx/files
+Boot files downloaded on demand (Syslinux and GRUB versions that match an image).
+.TP
+.I /usr/share/isolx
+Data files: boot records, Syslinux, GRUB, FreeDOS, UEFI:NTFS, translations (rufus.loc).
+.TP
+.I /usr/share/polkit\-1/actions/org.isolx.helper.policy
+The polkit action for isolx-helper.
+.SH ENVIRONMENT
+.TP
+.B ISOLX_MTOOLS_DIR
+A directory with the mtools programs, when they are not in the PATH (FreeDOS installs).
+.SH EXIT STATUS
+0 when the window was closed normally.
+.SH SEE ALSO
+.BR pkexec (1),
+.BR lsblk (8),
+.BR mkfs (8),
+.BR wimlib-imagex (1)
+.SH NOTES
+isoLX destroys all data on the selected drive. Check the device name before START.
+.PP
+isoLX is based on Rufus by Pete Batard, <https://rufus.ie>. Its translations come from
+Rufus's rufus.loc, where the strings are shared with Rufus.

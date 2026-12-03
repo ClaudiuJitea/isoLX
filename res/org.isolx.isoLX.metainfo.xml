@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>org.isolx.isoLX</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>isoLX</name>
+  <summary>Create bootable USB drives from ISO and disk images</summary>
+  <description>
+    <p>
+      isoLX is a Linux port of Rufus. It formats USB drives and makes them bootable from
+      Linux and Windows ISO images, disk images (raw, compressed, VHD, VHDX), FreeDOS or Syslinux.
+    </p>
+    <ul>
+      <li>ISO (file copy) and DD (disk image) modes, with ISOHybrid detection</li>
+      <li>MBR and GPT, BIOS and UEFI targets, UEFI:NTFS for large files</li>
+      <li>FAT, FAT32 (any size), NTFS, exFAT, UDF, ext2/3/4</li>
+      <li>Windows installer options: hardware requirement bypass, local account, regional settings</li>
+      <li>Persistent partitions for Ubuntu and Debian live images</li>
+      <li>Bad block check, image checksums, saving a drive to a VHD or VHDX image</li>
+      <li>Translated in 38 languages</li>
+    </ul>
+  </description>
+  <developer id="org.isolx">
+    <name>isoLX contributors</name>
+  </developer>
+  <url type="homepage">https://github.com/ClaudiuJitea/isoLX</url>
+  <url type="bugtracker">https://github.com/ClaudiuJitea/isoLX/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/ClaudiuJitea/isoLX/main/docs/images/main-window.png</image>
+    </screenshot>
+  </screenshots>
+  <launchable type="desktop-id">org.isolx.isoLX.desktop</launchable>
+  <categories>
+    <category>System</category>
+    <category>Filesystem</category>
+  </categories>
+  <provides>
+    <binary>isolx</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-02"/>
+  </releases>
+</component>

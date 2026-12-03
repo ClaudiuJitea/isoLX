@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=isoLX
+GenericName=Bootable USB Creator
+Comment=Create bootable USB drives from ISO and disk images
+Exec=isolx %f
+Icon=isolx
+Terminal=false
+Categories=System;Filesystem;
+MimeType=application/x-cd-image;application/x-iso9660-image;application/x-raw-disk-image;
+Keywords=usb;iso;bootable;format;flash;
