@@ -51,14 +51,14 @@ Download the latest build from the [Releases](https://github.com/ClaudiuJitea/is
 **Debian / Ubuntu (.deb)**: built on Ubuntu 26.04, needs Qt 6.10 or newer.
 
 ```bash
-sudo apt install ./isolx_1.0.0_amd64.deb
+sudo apt install ./isolx_1.0.1_amd64.deb
 ```
 
 **AppImage**: any recent x86_64 distribution; Qt is bundled.
 
 ```bash
-chmod +x isoLX-1.0.0-x86_64.AppImage
-./isoLX-1.0.0-x86_64.AppImage
+chmod +x isoLX-1.0.1-x86_64.AppImage
+./isoLX-1.0.1-x86_64.AppImage
 ```
 
 isoLX runs the system's formatting tools. With the AppImage or a source build, install them yourself:
