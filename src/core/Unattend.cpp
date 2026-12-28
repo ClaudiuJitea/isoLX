@@ -215,7 +215,9 @@ QByteArray createUnattendXml(const UnattendOptions& o, QStringList* log)
 		out("  </settings>\n");
 	}
 
-	if (flags & UNATTEND_SPECIALIZE_DEPLOYMENT_MASK) {
+	// Without dism to apply the offlineServicing pass below, a Windows To Go drive may still need this
+	const bool sanPolicy = (flags & UNATTEND_WINDOWS_TO_GO) && (flags & UNATTEND_OFFLINE_INTERNAL_DRIVES);
+	if ((flags & UNATTEND_SPECIALIZE_DEPLOYMENT_MASK) || sanPolicy) {
 		out("  <settings pass=\"specialize\">\n");
 		out(component("Microsoft-Windows-Deployment", arch));
 		// From https://github.com/AveYo/MediaCreationTool.bat/blob/main/bypass11/AutoUnattend.xml
@@ -241,6 +243,8 @@ QByteArray createUnattendXml(const UnattendOptions& o, QStringList* log)
 			commands << "PowerShell -NonInteractive -WindowStyle Hidden -Command "
 				"\"Get-AppxPackage -AllUsers *Teams* | Remove-AppxPackage -AllUsers\"";
 		}
+		if (sanPolicy)
+			commands << "reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\partmgr\\Parameters\" /v SanPolicy /t REG_DWORD /d 4 /f";
 		for (int i = 0; i < commands.size(); i++) {
 			if (i == 0)
 				out("      <RunSynchronous>\n");

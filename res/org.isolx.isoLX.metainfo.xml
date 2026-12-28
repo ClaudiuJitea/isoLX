@@ -17,7 +17,9 @@
       <li>FAT, FAT32 (any size), NTFS, exFAT, UDF, ext2/3/4</li>
       <li>Windows installer options: hardware requirement bypass, local account, regional settings</li>
       <li>Persistent partitions for Ubuntu and Debian live images</li>
-      <li>Bad block check, image checksums, saving a drive to a VHD or VHDX image</li>
+      <li>Verification after writing, bad block check, image checksums compared with the published ones</li>
+      <li>Saving a drive to a VHDX, VHD or raw image</li>
+      <li>Light and dark appearance, following the desktop</li>
       <li>Translated in 38 languages</li>
     </ul>
   </description>
@@ -41,6 +43,19 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.0" date="2026-12-28">
+      <description>
+        <p>Safer, better integrated with the desktop, and tested on emulated drives.</p>
+        <ul>
+          <li>Verification of the drive after writing</li>
+          <li>Windows To Go (experimental) and the layout for old BIOSes</li>
+          <li>Checksums compared with the published ones</li>
+          <li>Light and dark appearance, notifications, dock progress, one window for all images</li>
+          <li>Security fix: a crafted ISO could write files outside of the drive</li>
+          <li>Fixed: UDF formatting always failed</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-03">
       <description><p>Main window alignment fixes.</p></description>
     </release>

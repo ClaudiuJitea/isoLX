@@ -27,13 +27,15 @@ struct PartitionSpec {
 	QByteArray uniqueGuid;  // 16 bytes, random if empty
 	uint64_t attributes = 0;
 	QString name;           // GPT partition name
-	QString role;           // "main", "uefi-ntfs", "esp", "msr", "persistence"
+	QString role;           // "main", "uefi-ntfs", "esp", "msr", "persistence", "compat"
 };
 
 struct PartitionLayout {
 	int scheme = 0;  // PS_MBR / PS_GPT / PS_SFD
 	uint32_t sectorSize = 512;
 	uint64_t totalSectors = 0;
+	uint32_t diskSignature = 0;  // MBR
+	QByteArray diskGuid;         // GPT, on-disk layout
 	std::vector<PartitionSpec> parts;
 	int indexOf(const QString& role) const;
 	QString describe() const;
@@ -63,11 +65,16 @@ struct LayoutRequest {
 	bool bootable = false;        // sets the MBR active flag
 	uint64_t uefiNtfsSize = 0;    // bytes, 0 = no UEFI:NTFS partition
 	uint64_t persistenceSize = 0; // bytes, 0 = none
-	bool oldBiosFixes = false;    // Rufus: extra partition and CHS-friendly alignment
+	uint64_t espSize = 0;         // bytes, 0 = none. The EFI system partition of Windows To Go
+	uint64_t msrSize = 0;         // bytes, 0 = none. Microsoft wants one on a GPT disk Windows runs from
+	// MBR, Rufus "Add fixes for old BIOSes": partitions aligned to tracks of 63 sectors, the first
+	// one right after the boot code, and a small extra partition at the end
+	bool oldBiosFixes = false;
+	uint32_t clusterSize = 0;     // bytes: the first partition is aligned to it with oldBiosFixes
 };
 
-// Compute partitions the way Rufus does: 1 MiB alignment, main partition first,
-// the small UEFI:NTFS partition at the end of the disk.
+// Compute partitions the way Rufus does: 1 MiB alignment, main partition first (after the ESP
+// and the MSR, for Windows To Go), the small UEFI:NTFS partition at the end of the disk.
 bool computeLayout(const LayoutRequest& req, PartitionLayout* out, QString* error);
 // The blocks to write for a layout. Includes protective MBR, primary and backup GPT.
 std::vector<DiskWrite> buildPartitionTable(const PartitionLayout& layout);

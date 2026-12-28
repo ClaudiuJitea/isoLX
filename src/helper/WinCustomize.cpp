@@ -42,8 +42,70 @@ std::function<void(int)> patchProgress(int from, int to, const QString& what)
 	};
 }
 
+// "/abs/root/efi/boot/x" -> "/efi/boot/x"
+QString relTo(const QString& root, const QString& path)
+{
+	return path.mid(root.size());
+}
+
+bool writeWhole(const QString& path, const QByteArray& data, QString* error)
+{
+	QFile f(path);
+	if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(data) != data.size() || !f.flush()) {
+		*error = QStringLiteral("Could not write '%1': %2").arg(path, f.errorString());
+		return false;
+	}
+	f.close();
+	return true;
+}
+
+QByteArray readSmall(const QString& path, qint64 max)
+{
+	QFile f(path);
+	if (!f.open(QIODevice::ReadOnly) || f.size() > max)
+		return {};
+	return f.readAll();
+}
+
+// GetPeArch(): IMAGE_FILE_HEADER.Machine
+uint16_t peMachine(const QByteArray& b)
+{
+	if (b.size() < 0x40 || b[0] != 'M' || b[1] != 'Z')
+		return 0;
+	const uint32_t off = (uint8_t)b[0x3C] | ((uint8_t)b[0x3D] << 8) | ((uint8_t)b[0x3E] << 16) | ((uint32_t)(uint8_t)b[0x3F] << 24);
+	if (off > (uint32_t)b.size() - 6 || memcmp(b.constData() + off, "PE\0\0", 4) != 0)
+		return 0;
+	return (uint16_t)((uint8_t)b[off + 4] | ((uint8_t)b[off + 5] << 8));
+}
+
+QString dataPath(const QString& dataDir, const QString& rel)
+{
+	return dataDir.isEmpty() ? findDataFile(rel) : dataDir + "/" + rel;
+}
+
+// Number of images in a WIM file, 0 on error
+int wimImageCount(const QString& path)
+{
+	QFile f(path);
+	if (!f.open(QIODevice::ReadOnly))
+		return 0;
+	QByteArray xml;
+	QString e;
+	QList<WimImage> images;
+	const bool ok = readWimXml([&f](uint64_t off, size_t len, QByteArray* out) {
+		if (!f.seek((qint64)off))
+			return false;
+		*out = f.read((qint64)len);
+		return out->size() == (int)len;
+	}, &xml, &e) && parseWimXml(xml, &images);
+	return ok ? (int)images.size() : 0;
+}
+
+}  // namespace
+
 // Run wimlib-imagex, logging its messages and turning its "(NN%)" progress into ours
-bool runWimlib(const QStringList& args, const QByteArray& input, const std::function<void(int)>& onPct, QString* error)
+bool runWimlib(const QStringList& args, const QByteArray& input, const std::function<void(int)>& onPct, QString* error,
+               const QString& progressLines)
 {
 	const QString tool = wimlibImagex();
 	if (tool.isEmpty()) {
@@ -86,7 +148,7 @@ bool runWimlib(const QStringList& args, const QByteArray& input, const std::func
 			const auto m = pctRe.match(line);
 			if (m.hasMatch()) {
 				const int pct = m.captured(1).toInt();
-				if (pct != lastPct) {
+				if (pct != lastPct && (progressLines.isEmpty() || line.startsWith(progressLines))) {
 					lastPct = pct;
 					if (onPct)
 						onPct(pct);
@@ -136,76 +198,28 @@ QString ciPath(const QString& root, const QString& rel)
 	return cur;
 }
 
-// "/abs/root/efi/boot/x" -> "/efi/boot/x"
-QString relTo(const QString& root, const QString& path)
+bool copyFileOver(const QString& src, const QString& dst, QString* error)
 {
-	return path.mid(root.size());
-}
-
-bool writeWhole(const QString& path, const QByteArray& data, QString* error)
-{
-	QFile f(path);
-	if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(data) != data.size() || !f.flush()) {
-		*error = QStringLiteral("Could not write '%1': %2").arg(path, f.errorString());
-		return false;
-	}
-	f.close();
-	return true;
-}
-
-bool copyOver(const QString& src, const QString& dst, QString* error)
-{
-	QFile in(src);
+	QFile in(src), out(dst);
 	if (!in.open(QIODevice::ReadOnly)) {
 		*error = QStringLiteral("Could not read '%1': %2").arg(src, in.errorString());
 		return false;
 	}
-	return writeWhole(dst, in.readAll(), error);
+	bool ok = out.open(QIODevice::WriteOnly | QIODevice::Truncate);
+	QByteArray buf(1024 * 1024, Qt::Uninitialized);
+	qint64 n = 0;
+	while (ok && (n = in.read(buf.data(), buf.size())) > 0)
+		ok = out.write(buf.constData(), n) == n;
+	if (n < 0) {
+		*error = QStringLiteral("Could not read '%1': %2").arg(src, in.errorString());
+		return false;
+	}
+	if (!ok || !out.flush()) {
+		*error = QStringLiteral("Could not write '%1': %2").arg(dst, out.errorString());
+		return false;
+	}
+	return true;
 }
-
-QByteArray readSmall(const QString& path, qint64 max)
-{
-	QFile f(path);
-	if (!f.open(QIODevice::ReadOnly) || f.size() > max)
-		return {};
-	return f.readAll();
-}
-
-// GetPeArch(): IMAGE_FILE_HEADER.Machine
-uint16_t peMachine(const QByteArray& b)
-{
-	if (b.size() < 0x40 || b[0] != 'M' || b[1] != 'Z')
-		return 0;
-	const uint32_t off = (uint8_t)b[0x3C] | ((uint8_t)b[0x3D] << 8) | ((uint8_t)b[0x3E] << 16) | ((uint32_t)(uint8_t)b[0x3F] << 24);
-	if (off > (uint32_t)b.size() - 6 || memcmp(b.constData() + off, "PE\0\0", 4) != 0)
-		return 0;
-	return (uint16_t)((uint8_t)b[off + 4] | ((uint8_t)b[off + 5] << 8));
-}
-
-QString dataPath(const QString& dataDir, const QString& rel)
-{
-	return dataDir.isEmpty() ? findDataFile(rel) : dataDir + "/" + rel;
-}
-
-// Number of images in a WIM file, 0 on error
-int wimImageCount(const QString& path)
-{
-	QFile f(path);
-	if (!f.open(QIODevice::ReadOnly))
-		return 0;
-	QByteArray xml;
-	QString e;
-	QList<WimImage> images;
-	const bool ok = readWimXml([&f](uint64_t off, size_t len, QByteArray* out) {
-		if (!f.seek((qint64)off))
-			return false;
-		*out = f.read((qint64)len);
-		return out->size() == (int)len;
-	}, &xml, &e) && parseWimXml(xml, &images);
-	return ok ? (int)images.size() : 0;
-}
-
-}  // namespace
 
 QString wimlibImagex()
 {
@@ -231,34 +245,56 @@ bool splitWim(const QString& wim, const QString& swm, double partSizeMb, uint64_
 	return runWimlib({ "split", wim, swm, QString::number(partSizeMb, 'g', 10) }, {}, onPct, error);
 }
 
-bool splitWimFromIso(const QString& iso, const QString& isoRelPath, const QString& swm, uint64_t size,
-                     const std::function<void(int)>& onPct, QString* error)
+IsoMount::~IsoMount()
 {
-	// wimlib needs the WIM as a file: mount the image read only (Windows ISOs are UDF)
-	QTemporaryDir mnt(QDir::tempPath() + "/isolx-iso-XXXXXX");
-	if (!mnt.isValid()) {
+	if (m_mounted) {
+		QString e;
+		if (!runTool({ findTool("umount"), m_dir.path() }, &e))
+			umount2(m_dir.path().toUtf8().constData(), MNT_DETACH);
+	}
+}
+
+bool IsoMount::mount(const QString& iso, QString* error)
+{
+	if (!m_dir.isValid()) {
 		*error = "Could not create a temporary directory";
 		return false;
 	}
-	const QString mount = findTool("mount"), umount = findTool("umount");
-	bool mounted = false;
-	QString err;
-	for (const char* type : { "udf", "iso9660" }) {
-		if (runTool({ mount, "-o", "ro,loop,nosuid,nodev,noexec", "-t", type, iso, mnt.path() }, &err)) {
-			mounted = true;
-			break;
+	QString e;
+	for (const char* type : { "udf", "iso9660" }) {  // Windows ISOs are UDF
+		if (runTool({ findTool("mount"), "-o", "ro,loop,nosuid,nodev,noexec", "-t", type, iso, m_dir.path() }, &e)) {
+			m_mounted = true;
+			return true;
 		}
 	}
-	if (!mounted) {
-		*error = QStringLiteral("Could not mount the image to split '%1': %2").arg(isoRelPath, err);
-		return false;
-	}
-	const QString src = ciPath(mnt.path(), isoRelPath);
-	const bool ok = splitWim(src, swm, 4094, size, onPct, error);
-	QString uerr;
-	if (!runTool({ umount, mnt.path() }, &uerr))
-		umount2(mnt.path().toUtf8().constData(), MNT_DETACH);
-	return ok;
+	*error = QStringLiteral("Could not mount the image: %1").arg(e);
+	return false;
+}
+
+QString IsoMount::path(const QString& rel) const
+{
+	return ciPath(m_dir.path(), rel);
+}
+
+bool splitWimFromIso(const QString& iso, const QString& isoRelPath, const QString& swm, uint64_t size,
+                     const std::function<void(int)>& onPct, QString* error)
+{
+	// wimlib needs the WIM as a file
+	IsoMount mnt;
+	return mnt.mount(iso, error) && splitWim(mnt.path(isoRelPath), swm, 4094, size, onPct, error);
+}
+
+bool verifySplitWim(const QString& swm, QString* error)
+{
+	proto::log(QStringLiteral("Verifying the parts of %1").arg(QFileInfo(swm).fileName()));
+	QString pattern = swm;
+	pattern.insert(pattern.size() - 4, '*');  // install.swm, install2.swm...
+	auto onPct = [](int pct) { proto::progress(proto::OP_VERIFY, pct, "Verifying install.wim"); };
+	if (runWimlib({ "verify", swm, "--ref=" + pattern }, {}, onPct, error, {}))
+		return true;
+	if (!proto::cancelled())
+		*error = "Verification failed: the parts of install.wim are not what was written.\n\n" + *error;
+	return false;
 }
 
 bool applyWindowsCustomization(const QString& root, const ImageReport& img, int flags,
@@ -310,7 +346,7 @@ bool applyWindowsCustomization(const QString& root, const ImageReport& img, int 
 				proto::log(QStringLiteral("Renamed '%1' → '%2'").arg(relTo(root, setupExe), relTo(root, setupDll)));
 				const QString wrapper = dataPath(dataDir, arch == 0x8664 ? "setup/setup_x64.exe" : "setup/setup_arm64.exe");
 				QString e;
-				if (wrapper.isEmpty() || !copyOver(wrapper, setupExe, &e)) {
+				if (wrapper.isEmpty() || !copyFileOver(wrapper, setupExe, &e)) {
 					proto::log(QStringLiteral("Could not create '%1' bypass wrapper %2").arg(relTo(root, setupExe), e));
 					// Put the original back, rather than leave media without a setup.exe
 					::rename(setupDll.toUtf8().constData(), setupExe.toUtf8().constData());
@@ -398,7 +434,7 @@ bool applyWindowsCustomization(const QString& root, const ImageReport& img, int 
 				const QString dst = ciPath(fontsDir, QFileInfo(f).fileName().remove("_EX"));
 				if (!QFileInfo::exists(QFileInfo(dst).path()))
 					QDir().mkpath(QFileInfo(dst).path());
-				if (!copyOver(f, dst, &e)) {
+				if (!copyFileOver(f, dst, &e)) {
 					proto::log("WARNING: " + e);
 				} else {
 					replaced++;
@@ -411,7 +447,7 @@ bool applyWindowsCustomization(const QString& root, const ImageReport& img, int 
 				const QString dst = ciPath(root, QStringLiteral("efi/boot/boot%1.efi").arg(kEfiArchname[i]));
 				if (!QFileInfo::exists(dst))
 					continue;
-				if (!copyOver(bootmgfw, dst, &e)) {
+				if (!copyFileOver(bootmgfw, dst, &e)) {
 					proto::log(QStringLiteral("WARNING: Could not replace 'boot%1.efi': %2").arg(kEfiArchname[i], e));
 				} else {
 					replaced++;
@@ -423,7 +459,7 @@ bool applyWindowsCustomization(const QString& root, const ImageReport& img, int 
 			const QString bootmgr = ciPath(ex, "EFI_EX/bootmgr_EX.efi");
 			if (QFileInfo::exists(bootmgr)) {
 				const QString dst = ciPath(root, "bootmgr.efi");
-				if (!copyOver(bootmgr, dst, &e)) {
+				if (!copyFileOver(bootmgr, dst, &e)) {
 					proto::log("WARNING: Could not replace 'bootmgr.efi': " + e);
 				} else {
 					replaced++;
@@ -533,7 +569,7 @@ bool updateMd5Sum(const QString& root, const ImageReport& img, bool validate,
 			}
 			proto::log(QStringLiteral("Renamed: %1 → %2").arg(relTo(root, bl), relTo(root, orig)));
 			QString e;
-			if (!copyOver(res, bl, &e)) {
+			if (!copyFileOver(res, bl, &e)) {
 				proto::log(QStringLiteral("Could not create '%1': %2").arg(relTo(root, bl), e));
 				QFile::remove(bl);
 				::rename(orig.toUtf8().constData(), bl.toUtf8().constData());

@@ -2,11 +2,13 @@
 # isoLX AppImage entry point.
 # "--isolx-helper": started as root through pkexec, with "--appimage-extract-and-run",
 # because root cannot read the user's FUSE mount of the AppImage.
+#
+# No LD_LIBRARY_PATH or QT_PLUGIN_PATH here: isoLX runs programs of the system (mkfs.*,
+# wimlib-imagex, the web browser...) that must not load the libraries of the AppImage. The
+# binaries find them with their run path, and Qt its plugins with usr/bin/qt.conf.
 HERE="$(dirname "$(readlink -f "$0")")"
-export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 if [ "$1" = "--isolx-helper" ]; then
 	shift
 	exec "$HERE/usr/libexec/isolx/isolx-helper" "$@"
 fi
-export QT_PLUGIN_PATH="$HERE/usr/plugins"
 exec "$HERE/usr/bin/isolx" "$@"

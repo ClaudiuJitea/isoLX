@@ -17,7 +17,7 @@ namespace isolx::proto {
 
 // Progress phases, the OP_* of Rufus
 enum Op { OP_ANALYZE, OP_BADBLOCKS, OP_ZERO_MBR, OP_PARTITION, OP_FORMAT, OP_CREATE_FS,
-          OP_FIX_MBR, OP_FILE_COPY, OP_PATCH, OP_FINALIZE, OP_WRITE_IMAGE };
+          OP_FIX_MBR, OP_FILE_COPY, OP_PATCH, OP_FINALIZE, OP_WRITE_IMAGE, OP_VERIFY };
 
 void log(const QString& msg);
 void status(const QString& msg);

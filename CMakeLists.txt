@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(isoLX VERSION 1.0.1 DESCRIPTION "Bootable USB drive creator for Linux (port of Rufus)" LANGUAGES C CXX)
+project(isoLX VERSION 1.1.0 DESCRIPTION "Bootable USB drive creator for Linux (port of Rufus)" LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,7 +11,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 include(GNUInstallDirs)
-find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network DBus)
 
 # Where the GUI looks for the helper and data files once installed
 set(ISOLX_UPDATE_URL "" CACHE STRING "Version file read by the update check (empty: no default)")
@@ -77,6 +77,7 @@ add_library(isolx-core STATIC
   src/core/ConfigPatch.h src/core/ConfigPatch.cpp
   src/core/Localization.h src/core/Localization.cpp
   src/core/UpdateInfo.h src/core/UpdateInfo.cpp
+  src/core/Checksum.h src/core/Checksum.cpp
   third_party/rufus/dos_locale.c)
 set_source_files_properties(third_party/rufus/dos_locale.c PROPERTIES COMPILE_OPTIONS "-w")
 target_include_directories(isolx-core PUBLIC ${CMAKE_SOURCE_DIR}/src PRIVATE ${CMAKE_SOURCE_DIR}/third_party/rufus)
@@ -92,8 +93,7 @@ target_compile_definitions(isolx-core PUBLIC
 # ---------------------------------------------------------------------------
 # isolx-helper: privileged worker (started through pkexec)
 # ---------------------------------------------------------------------------
-add_executable(isolx-helper
-  src/helper/main.cpp
+set(ISOLX_HELPER_SOURCES
   src/helper/Protocol.h src/helper/Protocol.cpp
   src/helper/BlockDevice.h src/helper/BlockDevice.cpp
   src/helper/PartitionTable.h src/helper/PartitionTable.cpp
@@ -103,15 +103,18 @@ add_executable(isolx-helper
   src/helper/BootRecords.h src/helper/BootRecords.cpp
   src/helper/Steps.h src/helper/Steps.cpp
   src/helper/DriveTools.h src/helper/DriveTools.cpp
-  src/helper/WinCustomize.h src/helper/WinCustomize.cpp)
+  src/helper/WinCustomize.h src/helper/WinCustomize.cpp
+  src/helper/Verify.h src/helper/Verify.cpp
+  src/helper/RegHive.h src/helper/RegHive.cpp
+  src/helper/WinToGo.h src/helper/WinToGo.cpp)
+add_executable(isolx-helper src/helper/main.cpp ${ISOLX_HELPER_SOURCES})
 target_link_libraries(isolx-helper PRIVATE isolx-core bootrec)
 target_compile_options(isolx-helper PRIVATE -Wall -Wextra)
 
 # ---------------------------------------------------------------------------
 # isolx: Qt6 GUI
 # ---------------------------------------------------------------------------
-qt_add_executable(isolx
-  src/app/main.cpp
+set(ISOLX_APP_SOURCES
   src/app/MainWindow.h src/app/MainWindow.cpp
   src/app/LogDialog.h src/app/LogDialog.cpp
   src/app/AboutDialog.h src/app/AboutDialog.cpp
@@ -121,20 +124,31 @@ qt_add_executable(isolx
   src/app/WueDialog.h src/app/WueDialog.cpp
   src/app/SettingsDialog.h src/app/SettingsDialog.cpp
   src/app/UpdateChecker.h src/app/UpdateChecker.cpp
-  src/app/Theme.h src/app/Theme.cpp)
+  src/app/Theme.h src/app/Theme.cpp
+  src/app/Desktop.h src/app/Desktop.cpp src/app/DesktopSignals.h)
+qt_add_executable(isolx src/app/main.cpp ${ISOLX_APP_SOURCES})
 file(GLOB ISOLX_UI_ICONS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/res/icons/ui/*.svg)
 qt_add_resources(isolx "isolx_res" PREFIX "/" BASE res FILES
   res/icons/hicolor/isolx-32.png res/icons/hicolor/isolx-64.png res/icons/hicolor/isolx-128.png
   res/icons/hicolor/isolx-256.png ${ISOLX_UI_ICONS})
-target_link_libraries(isolx PRIVATE isolx-core Qt6::Widgets Qt6::Concurrent Qt6::Network)
+target_link_libraries(isolx PRIVATE isolx-core Qt6::Widgets Qt6::Concurrent Qt6::Network Qt6::DBus)
 target_compile_options(isolx PRIVATE -Wall -Wextra)
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+option(ISOLX_TESTS "Build the tests" OFF)
+if(ISOLX_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
 
 # ---------------------------------------------------------------------------
 # Install
 # ---------------------------------------------------------------------------
 install(TARGETS isolx RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS isolx-helper RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/isolx)
-install(FILES res/uefi-ntfs.img DESTINATION ${CMAKE_INSTALL_DATADIR}/isolx)
+install(FILES res/uefi-ntfs.img res/autorun.ico DESTINATION ${CMAKE_INSTALL_DATADIR}/isolx)
 install(DIRECTORY res/syslinux res/grub2 res/grub res/freedos res/mbr res/md5 res/setup res/loc
   DESTINATION ${CMAKE_INSTALL_DATADIR}/isolx PATTERN "*.h" EXCLUDE PATTERN "*.c" EXCLUDE)
 install(FILES res/org.isolx.isoLX.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)

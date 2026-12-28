@@ -30,7 +30,7 @@ static bool g_hasAnswer = false;
 static const char* opName(Op op)
 {
 	static const char* const names[] = { "analyze", "badblocks", "zero", "partition", "format", "createfs",
-		"fixmbr", "filecopy", "patch", "finalize", "writeimage" };
+		"fixmbr", "filecopy", "patch", "finalize", "writeimage", "verify" };
 	return names[op];
 }
 

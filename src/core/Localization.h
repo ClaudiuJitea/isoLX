@@ -32,6 +32,8 @@ class LocFile {
 public:
 	bool load(const QString& path, QString* error);
 	bool parse(const QByteArray& data, QString* error);
+	// Adds the strings of another file to the languages that are already there
+	bool merge(const QString& path, QString* error);
 	const QList<LocLanguage>& languages() const { return m_langs; }
 	const LocLanguage* language(const QString& code) const;
 	// The text for a key in a language, following 'b' (base) languages, else English
@@ -49,6 +51,8 @@ public:
 	static int argCount(const QString& qtText);
 
 private:
+	void buildIndex();
+
 	QList<LocLanguage> m_langs;
 	QHash<QString, QStringList> m_english;       // exact English text -> keys
 	QHash<QString, QStringList> m_englishFolded; // case folded

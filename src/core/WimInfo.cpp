@@ -99,6 +99,7 @@ bool parseWimXml(const QByteArray& raw, QList<WimImage>* images)
 			if (rel == "NAME") cur->name = t;
 			else if (rel == "DISPLAYNAME") cur->displayName = t;
 			else if (rel == "DESCRIPTION") cur->description = t;
+			else if (rel == "TOTALBYTES") cur->totalBytes = t.toULongLong();
 			else if (rel == "WINDOWS/EDITIONID") cur->editionId = t;
 			else if (rel == "WINDOWS/ARCH") cur->arch = t;
 			else if (rel == "WINDOWS/VERSION/MAJOR") cur->major = (uint16_t)t.toUInt();

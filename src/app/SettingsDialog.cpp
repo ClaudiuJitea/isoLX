@@ -6,6 +6,7 @@
  */
 #include "SettingsDialog.h"
 
+#include "Theme.h"
 #include "UpdateChecker.h"
 
 #include "core/BootFiles.h"
@@ -35,8 +36,7 @@ SettingsDialog::SettingsDialog(UpdateChecker* updates, QWidget* parent) : QDialo
 	QSettings s;
 	auto* v = new QVBoxLayout(this);
 
-	// Language
-	auto* general = new QGroupBox(tr("Settings"));
+	auto* general = new QGroupBox(tr("General"));
 	auto* gf = new QFormLayout(general);
 	m_language = new QComboBox;
 	m_language->addItem(tr("System default"), QString());
@@ -45,6 +45,20 @@ SettingsDialog::SettingsDialog(UpdateChecker* updates, QWidget* parent) : QDialo
 			m_language->addItem(l.name, l.code);
 	m_language->setCurrentIndex(qMax(0, m_language->findData(s.value("language").toString())));
 	gf->addRow(lmsg(138, "Language"), m_language);
+	m_theme = new QComboBox;
+	m_theme->addItem(tr("System default"), theme::modeToString(theme::Mode::System));
+	m_theme->addItem(tr("Light"), theme::modeToString(theme::Mode::Light));
+	m_theme->addItem(tr("Dark"), theme::modeToString(theme::Mode::Dark));
+	m_theme->setCurrentIndex(m_theme->findData(theme::modeToString(theme::modeFromString(s.value("theme").toString()))));
+	gf->addRow(tr("Appearance"), m_theme);
+	m_notify = new QCheckBox(tr("Show a notification when an operation ends"));
+	m_notify->setToolTip(tr("Only when the isoLX window is not the active one"));
+	m_notify->setChecked(s.value("notifications", true).toBool());
+	gf->addRow(m_notify);
+	m_eject = new QCheckBox(tr("Eject the drive when it is ready"));
+	m_eject->setToolTip(tr("The drive can then be unplugged. Plug it in again to use it on this computer."));
+	m_eject->setChecked(s.value("ejectWhenDone", false).toBool());
+	gf->addRow(m_eject);
 	v->addWidget(general);
 
 	// Rufus's update policy dialog
@@ -67,6 +81,7 @@ SettingsDialog::SettingsDialog(UpdateChecker* updates, QWidget* parent) : QDialo
 	m_updateUrl->setToolTip(tr("The version file to read (\"version = x.y.z\", \"download_url = ...\"). "
 	                           "isoLX only shows the new version: it never downloads or installs it."));
 	auto* checkNow = new QPushButton(tr("Check Now"));
+	checkNow->setAutoDefault(false);
 	auto* freqRow = new QHBoxLayout;
 	freqRow->addWidget(m_frequency, 1);
 	freqRow->addWidget(checkNow);
@@ -80,9 +95,8 @@ SettingsDialog::SettingsDialog(UpdateChecker* updates, QWidget* parent) : QDialo
 	syncUpdates();
 	connect(m_updateUrl, &QLineEdit::textChanged, this, syncUpdates);
 	connect(checkNow, &QPushButton::clicked, this, [this] {
-		// The URL being typed is used for this check
-		QSettings().setValue("updateUrl", m_updateUrl->text().trimmed());
-		m_updates->checkNow(this);
+		// The URL being typed. It is only saved with OK.
+		m_updates->checkNow(this, m_updateUrl->text().trimmed());
 	});
 	v->addWidget(upd);
 
@@ -93,22 +107,32 @@ SettingsDialog::SettingsDialog(UpdateChecker* updates, QWidget* parent) : QDialo
 	m_customMbr->setChecked(!s.value("disableCustomMbr", false).toBool());
 	m_fakes = new QCheckBox(lmsg(256, "Fake drive detection") + " (Alt+B)");
 	m_fakes->setChecked(!s.value("disableFakeDrivesCheck", false).toBool());
+	m_dualBoot = new QCheckBox(lmsg(266, "Dual UEFI/BIOS mode") + " (Alt+E)");
+	m_dualBoot->setToolTip(tr("Windows images on an MBR drive: offer a target that boots with both BIOS and UEFI"));
+	m_dualBoot->setChecked(s.value("dualUefiBios", false).toBool());
 	m_expert = new QCheckBox(tr("Expert mode: offer every Windows customization, also when it may not apply"));
 	m_expert->setChecked(s.value("expertMode", false).toBool());
 	av->addWidget(m_customMbr);
 	av->addWidget(m_fakes);
+	av->addWidget(m_dualBoot);
 	av->addWidget(m_expert);
 	v->addWidget(adv);
 
 	// Downloaded boot files (Syslinux, GRUB...)
 	auto* cache = new QGroupBox(tr("Downloaded files"));
 	auto* cl = new QHBoxLayout(cache);
+	auto* clear = new QPushButton(tr("Delete"));
 	m_cacheSize = new QLabel;
 	m_cacheSize->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	auto* clear = new QPushButton(tr("Delete"));
+	m_cacheSize->setWordWrap(true);
+	m_deleteCache = clear;
 	cl->addWidget(m_cacheSize, 1);
 	cl->addWidget(clear);
+	clear->setAutoDefault(false);
 	connect(clear, &QPushButton::clicked, this, [this] {
+		if (QMessageBox::question(this, tr("Downloaded files"), tr("Delete the downloaded boot files? They are "
+		                          "downloaded again when an image needs them.")) != QMessageBox::Yes)
+			return;
 		QDir(bootFilesCacheDir()).removeRecursively();
 		updateCacheSize();
 	});
@@ -139,7 +163,8 @@ void SettingsDialog::updateCacheSize()
 		it.next();
 		total += (quint64)it.fileInfo().size();
 	}
-	m_cacheSize->setText(QStringLiteral("%1\n%2").arg(QDir::toNativeSeparators(dir), formatSize(total)));
+	m_cacheSize->setText(QStringLiteral("%1\n%2").arg(dir, formatSize(total)));
+	m_deleteCache->setEnabled(total > 0);
 }
 
 QString SettingsDialog::save()
@@ -155,6 +180,10 @@ QString SettingsDialog::save()
 		s.remove("language");
 	else
 		s.setValue("language", lang);
+	s.setValue("theme", m_theme->currentData().toString());
+	s.setValue("notifications", m_notify->isChecked());
+	s.setValue("ejectWhenDone", m_eject->isChecked());
+	s.setValue("dualUefiBios", m_dualBoot->isChecked());
 	s.setValue("updateInterval", m_frequency->currentData().toInt());
 	const QString url = m_updateUrl->text().trimmed();
 	if (url.isEmpty())

@@ -20,6 +20,8 @@
 #include "IsoExtractor.h"
 #include "PartitionTable.h"
 #include "Protocol.h"
+#include "Verify.h"
+#include "WinToGo.h"
 
 #include "core/DeviceManager.h"
 #include "core/ImageScanner.h"
@@ -42,12 +44,14 @@ namespace {
 
 constexpr uint64_t kClearTop = 8 * MB;     // MAX_SECTORS_TO_CLEAR * 512 in Rufus
 constexpr uint64_t kClearBottom = 1 * MB;  // MAX_SECTORS_TO_CLEAR / 8
+constexpr uint64_t kEspSize = 260 * MB;    // Windows To Go, as Rufus: also right for 4K sectors
+constexpr uint64_t kMsrSize = 128 * MB;
 
 // A temporary mount that is always undone
 class TempMount {
 public:
 	~TempMount() { unmount(); }
-	bool mount(const QString& device, int fs, QString* error)
+	bool mount(const QString& device, int fs, QString* error, bool readOnly = false)
 	{
 		char tmpl[] = "/run/isolx-XXXXXX";
 		if (!mkdtemp(tmpl)) {
@@ -62,7 +66,7 @@ public:
 		}
 		const QByteArray dev = device.toUtf8(), dir = m_dir.toUtf8();
 		const QByteArray type = mountType(fs).toUtf8(), opts = mountOptions(fs).toUtf8();
-		const unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+		const unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC | (readOnly ? (unsigned long)MS_RDONLY : 0UL);
 		if (::mount(dev.constData(), dir.constData(), type.constData(), flags, opts.isEmpty() ? nullptr : opts.constData()) == 0) {
 			m_mounted = true;
 			proto::log(QStringLiteral("Mounted %1 (%2) on %3").arg(device, QString::fromUtf8(type), m_dir));
@@ -72,7 +76,8 @@ public:
 		// NTFS: the kernel's ntfs3 driver may be missing, use ntfs-3g
 		if (fs == FS_NTFS) {
 			QString tool = findTool("ntfs-3g");
-			if (!tool.isEmpty() && runTool({ tool, "-o", "nosuid,nodev,noexec,big_writes", device, m_dir }, error)) {
+			if (!tool.isEmpty() && runTool({ tool, "-o", QStringLiteral("nosuid,nodev,noexec,big_writes") +
+			                                        (readOnly ? ",ro" : ""), device, m_dir }, error)) {
 				m_mounted = true;
 				return true;
 			}
@@ -161,6 +166,57 @@ bool zeroDrive(BlockDevice& dev, QString* error)
 	return dev.sync(error);
 }
 
+// Rufus's SetAutorun(): the name and the icon that Windows shows for the drive. The label in
+// autorun.inf can be longer than the volume label, and use any character.
+void createAutorun(const QString& root, const QString& label)
+{
+	const QString inf = root + "/autorun.inf", ico = root + "/autorun.ico";
+	if (QFileInfo::exists(inf)) {
+		proto::log("An autorun.inf already exists - keeping it");
+		return;
+	}
+	const QString src = findDataFile("autorun.ico");
+	QString text = QStringLiteral("; Created by isoLX\r\n[autorun]\r\n");
+	const bool hasIcon = QFileInfo::exists(ico) || (!src.isEmpty() && QFile::copy(src, ico));
+	if (hasIcon)
+		text += "icon  = autorun.ico\r\n";
+	QString l = label.simplified();
+	if (!l.isEmpty())
+		text += "label = " + l + "\r\n";
+	// Windows expects UTF-16 with a byte order mark
+	QByteArray data("\xFF\xFE", 2);
+	for (const QChar c : text) {
+		data.append((char)(c.unicode() & 0xFF));
+		data.append((char)(c.unicode() >> 8));
+	}
+	QFile f(inf);
+	if (f.open(QIODevice::WriteOnly) && f.write(data) == data.size())
+		proto::log(QStringLiteral("Created 'autorun.inf'%1").arg(hasIcon ? " with an icon" : ""));
+	else
+		proto::log(QStringLiteral("Warning: could not create 'autorun.inf': %1").arg(f.errorString()));
+}
+
+// What verifyFiles() must find: the digests taken while copying, except for the files that
+// were changed afterwards ('changed'), which are hashed again now.
+QHash<QString, QByteArray> expectedFiles(const QString& root, int fs, const ExtractStats& stats, const QStringList& changed)
+{
+	// Names that only differ by their case are one file on FAT, exFAT and NTFS: the last one wins
+	auto key = [fs](const QString& p) { return isExt(fs) ? p : p.toLower(); };
+	QHash<QString, QPair<QString, QByteArray>> byKey;
+	for (const auto& m : stats.md5)
+		byKey.insert(key(m.first), m);
+	for (const QString& p : changed) {
+		if (QFileInfo(root + p).isFile())
+			byKey.insert(key(p), { p, md5File(root + p) });
+		else
+			byKey.remove(key(p));
+	}
+	QHash<QString, QByteArray> out;
+	for (const auto& m : std::as_const(byKey))
+		out.insert(m.first, m.second);
+	return out;
+}
+
 }  // namespace
 
 bool runSave(const Job& job, int outFd, QString* error)
@@ -185,14 +241,42 @@ bool runSave(const Job& job, int outFd, QString* error)
 	return true;
 }
 
+static bool runWriteJob(const Job& job, const BootFilesData& files, QString* name, QString* error);
+
 bool runJob(const Job& job, const BootFilesData& files, QString* error)
 {
-	proto::log("Job options:\n" + job.describe());
 	QString name;
+	if (!runWriteJob(job, files, &name, error))
+		return false;
+	if (job.ejectWhenDone) {
+		// The drive is good: a drive that can't be ejected is not a failure
+		QString e;
+		if (ejectDrive(name, &e))
+			proto::log(QStringLiteral("Ejected %1: it can be unplugged").arg(job.device));
+		else
+			proto::log(QStringLiteral("Warning: could not eject %1: %2").arg(job.device, e));
+	}
+	proto::progress(proto::OP_FINALIZE, 100, "Done");
+	return true;
+}
+
+static bool runWriteJob(const Job& job, const BootFilesData& files, QString* kernelName, QString* error)
+{
+	proto::log("Job options:\n" + job.describe());
+	QString& name = *kernelName;
 	if (!validateTargetDevice(job.device, job.expectedSize, &name, error))
 		return false;
 
+	// Before anything is unmounted: the image would be erased with the drive
+	if (!job.imagePath.isEmpty() && disksOfFile(job.imagePath).contains(name)) {
+		*error = QStringLiteral("The image is stored on %1, the drive that is going to be erased. Move it to another "
+			"location and try again.").arg(job.device);
+		return false;
+	}
+
 	ImageReport img;
+	WimImage windows;
+	const bool winToGo = job.winToGoIndex != 0;
 	if (job.mode == Job::Mode::IsoExtract) {
 		QString scanErr;
 		if (!scanImage(job.imagePath, &img, &scanErr)) {
@@ -203,7 +287,7 @@ bool runJob(const Job& job, const BootFilesData& files, QString* error)
 			*error = "The image is not an ISO image: use DD mode";
 			return false;
 		}
-		if (isFat(job.fs) && img.has4GBFile) {
+		if (!winToGo && isFat(job.fs) && img.has4GBFile) {
 			// Only a >4GB install.wim/esd can be split for FAT32 (has4GBFile == 0x11)
 			if (img.has4GBFile != 0x11) {
 				*error = "This ISO contains a file larger than 4 GB, which FAT32 can't store. Select NTFS.";
@@ -222,6 +306,24 @@ bool runJob(const Job& job, const BootFilesData& files, QString* error)
 		if (job.unattendFlags != 0 && !img.hasWininst()) {
 			*error = "Windows User Experience options need a Windows installation image";
 			return false;
+		}
+		if (winToGo) {
+			for (const WimImage& w : std::as_const(img.wimImages))
+				if (w.index == job.winToGoIndex)
+					windows = w;
+			if (!img.hasWinToGo() || windows.index == 0) {
+				*error = "This image does not hold a Windows that can be installed on the drive";
+				return false;
+			}
+			if (wimlibImagex().isEmpty()) {
+				*error = "Windows To Go needs wimlib-imagex (package 'wimtools' or 'wimlib')";
+				return false;
+			}
+			if (windows.totalBytes + kEspSize + kMsrSize + 512 * MB > job.expectedSize) {
+				*error = QStringLiteral("The drive is too small: this Windows needs at least %1")
+					.arg(formatSize(windows.totalBytes + kEspSize + kMsrSize + 512 * MB));
+				return false;
+			}
 		}
 	}
 
@@ -261,13 +363,16 @@ bool runJob(const Job& job, const BootFilesData& files, QString* error)
 
 	// ---------------------------------------------------------------- DD mode
 	if (job.mode == Job::Mode::DDImage) {
-		if (!writeImage(dev, job.imagePath, job.compression, error))
+		QList<BlockDigest> digests;
+		if (!writeImage(dev, job.imagePath, job.compression, job.verifyWrite ? &digests : nullptr, error))
+			return false;
+		// Before the partitions are read again: the desktop could mount them, and change them
+		if (job.verifyWrite && !verifyBlocks(job.device, digests, error))
 			return false;
 		QString rrErr;
 		if (!dev.rereadPartitions(&rrErr))
 			proto::log("Warning: " + rrErr);
 		dev.close();
-		proto::progress(proto::OP_FINALIZE, 100, "Done");
 		return true;
 	}
 
@@ -280,9 +385,14 @@ bool runJob(const Job& job, const BootFilesData& files, QString* error)
 	lr.diskSize = dev.size();
 	lr.fs = job.fs;
 	lr.bootable = job.bootType != BT_NON_BOOTABLE;
-	lr.oldBiosFixes = job.oldBiosFixes;
 	if (job.extraPartitions & XP_PERSISTENCE)
 		lr.persistenceSize = job.persistenceSize;
+	lr.oldBiosFixes = job.oldBiosFixes;
+	lr.clusterSize = job.clusterSize;
+	if (winToGo && job.partitionScheme == PS_GPT) {
+		lr.espSize = kEspSize;
+		lr.msrSize = kMsrSize;
+	}
 	QByteArray uefiNtfsImage;
 	if (job.extraPartitions & XP_UEFI_NTFS) {
 		const QString p = findDataFile("uefi-ntfs.img");
@@ -405,10 +515,53 @@ bool runJob(const Job& job, const BootFilesData& files, QString* error)
 	if (checkCancel(error))
 		return false;
 
+	// ------------------------------------------------------- Windows To Go
+	if (winToGo) {
+		WinToGoRequest wr;
+		wr.image = job.imagePath;
+		wr.wimPath = img.wininstPaths.first();
+		wr.imageIndex = job.winToGoIndex;
+		wr.windowsPartition = target;
+		wr.flags = job.unattendFlags;
+		wr.unattendXml = job.unattendXml.toUtf8();
+		const int espIdx = layout.indexOf("esp");
+		if (espIdx >= 0) {
+			wr.espPartition = partitionPath(name, espIdx + 1);
+			FormatRequest er;
+			er.target = wr.espPartition;
+			er.fs = FS_FAT32;
+			er.sectorSize = layout.sectorSize;
+			er.clusterSize = std::max<uint32_t>(1024, layout.sectorSize);
+			er.startSector = (int64_t)layout.parts[(size_t)espIdx].startLba;
+			if (!formatPartition(er, error))
+				return false;
+		}
+		// wimlib writes to the volume itself: nothing may have it mounted
+		waitForPartitions(name, nparts, 5000);
+		if (!unmountAll(name, &unmounted, error) || !applyWindowsImage(wr, error))
+			return false;
+		TempMount win, esp;
+		if (!unmountAll(name, &unmounted, error) || !win.mount(target, FS_NTFS, error) ||
+		    (espIdx >= 0 && !esp.mount(wr.espPartition, FS_FAT32, error)))
+			return false;
+		if (!installWindowsBoot(wr, layout, windows, win.dir(), espIdx >= 0 ? esp.dir() : QString(), error))
+			return false;
+		if (job.extendedLabel)
+			createAutorun(win.dir(), job.label);
+		if (job.verifyWrite)
+			proto::log("Note: a Windows To Go drive is not verified");
+		proto::progress(proto::OP_FINALIZE, 0, "Finalizing");
+		proto::status("Finalizing, please wait...");
+		if (!esp.unmount(error) || !win.unmount(error))
+			return false;
+	}
+
 	// ------------------------------------------------- Copy files (ISO, DOS...)
-	const bool needsMount = job.mode == Job::Mode::IsoExtract || vb == VolumeBoot::Syslinux ||
-	                        job.bootType == BT_FREEDOS || job.bootType == BT_GRUB4DOS;
+	const bool needsMount = !winToGo && (job.mode == Job::Mode::IsoExtract || vb == VolumeBoot::Syslinux ||
+	                        job.bootType == BT_FREEDOS || job.bootType == BT_GRUB4DOS || job.extendedLabel);
 	QByteArray ntfsBss;
+	QHash<QString, QByteArray> toVerify;
+	QStringList splitWims;
 	if (needsMount) {
 		proto::progress(proto::OP_FILE_COPY, 0, job.mode == Job::Mode::IsoExtract ? "Copying ISO files" : "Copying files");
 		// udev may have reacted to the new file system: wait, then make sure nothing has it mounted
@@ -418,13 +571,15 @@ bool runJob(const Job& job, const BootFilesData& files, QString* error)
 		TempMount mnt;
 		if (!mnt.mount(target, job.fs, error))
 			return false;
+		ExtractStats stats;
+		QStringList changed;  // files written again after they were copied from the image
 		if (job.mode == Job::Mode::IsoExtract) {
-			ExtractStats stats;
 			ExtractOptions eo;
 			eo.fs = job.fs;
 			eo.totalBytes = img.projectedSize;
 			// Without an md5sum.txt on the image, validation needs one: hash while copying
-			eo.computeMd5 = job.validateMd5 && img.hasMd5sum != 1;
+			const bool createMd5sum = job.validateMd5 && img.hasMd5sum != 1;
+			eo.computeMd5 = createMd5sum || job.verifyWrite;
 			eo.splitInstallWim = img.has4GBFile == 0x11;
 			eo.patchConfigs = true;
 			eo.fix.persistence = persistIdx >= 0;
@@ -449,8 +604,11 @@ bool runJob(const Job& job, const BootFilesData& files, QString* error)
 			    !applyWindowsCustomization(mnt.dir(), img, job.unattendFlags, job.unattendXml.toUtf8(),
 			                               job.validateMd5, &modified, error))
 				return false;
-			if (!updateMd5Sum(mnt.dir(), img, job.validateMd5, stats.md5, modified, error))
+			if (!updateMd5Sum(mnt.dir(), img, job.validateMd5, createMd5sum ? stats.md5 : QList<QPair<QString, QByteArray>>(),
+			                  modified, error))
 				return false;
+			changed = modified.paths;
+			splitWims = stats.splitWims;
 		}
 		if (job.bootType == BT_FREEDOS && !installFreeDos(mnt.dir(), bs, error))
 			return false;
@@ -462,6 +620,17 @@ bool runJob(const Job& job, const BootFilesData& files, QString* error)
 				return false;
 			if (job.fs == FS_NTFS && !syslinuxPatchMounted(mnt.dir(), bs, &ntfsBss, error))
 				return false;
+		}
+		if (job.extendedLabel && !isExt(job.fs))
+			createAutorun(mnt.dir(), job.label);
+		if (job.verifyWrite && job.mode == Job::Mode::IsoExtract) {
+			for (const auto& m : std::as_const(stats.md5)) {
+				// writeSyslinuxCfg(), updateMd5Sum() and syslinuxInstallFiles() may have replaced these
+				const QString l = m.first.toLower();
+				if (l.endsWith(".cfg") || l.startsWith("/md5sum") || l.startsWith("/ldlinux.") || l.startsWith("/efi/boot/"))
+					changed << m.first;
+			}
+			toVerify = expectedFiles(mnt.dir(), job.fs, stats, changed);
 		}
 		proto::progress(proto::OP_FINALIZE, 0, "Finalizing");
 		proto::status("Finalizing, please wait...");
@@ -491,7 +660,25 @@ bool runJob(const Job& job, const BootFilesData& files, QString* error)
 		fin.sync(&finErr);
 		fin.close();
 	}
-	proto::progress(proto::OP_FINALIZE, 100, "Done");
+	if (job.verifyWrite && job.mode == Job::Mode::IsoExtract && !winToGo) {
+		// Mounted again: nothing is left of it in the page cache, the files come from the drive
+		// The desktop may mount the new file system first, read-write: ours is then refused (EBUSY)
+		TempMount mnt;
+		bool mounted = false;
+		for (int i = 0; i < 6 && !mounted && !checkCancel(error); i++) {
+			if (i > 0)
+				usleep(500 * 1000);
+			unmounted.clear();
+			mounted = unmountAll(name, &unmounted, error) && mnt.mount(target, job.fs, error, true);
+		}
+		if (!mounted || !verifyFiles(mnt.dir(), toVerify, error))
+			return false;
+		for (const QString& swm : std::as_const(splitWims))
+			if (!verifySplitWim(mnt.dir() + swm, error))
+				return false;
+		if (!mnt.unmount(error))
+			return false;
+	}
 	return true;
 }
 

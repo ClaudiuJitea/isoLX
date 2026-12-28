@@ -48,22 +48,23 @@ void UpdateChecker::checkAtStartup(QWidget* parent)
 	}
 	const int interval = s.value("updateInterval").toInt();
 	if (updateCheckDue(interval, s.value("lastUpdateCheck").toDateTime(), QDateTime::currentDateTimeUtc()))
-		check(parent, false);
+		check(parent, url(), false);
 }
 
-void UpdateChecker::checkNow(QWidget* parent)
+void UpdateChecker::checkNow(QWidget* parent, const QString& url)
 {
-	check(parent, true);
+	check(parent, url.isEmpty() ? defaultUpdateUrl() : url, true);
 }
 
-void UpdateChecker::check(QWidget* parent, bool manual)
+void UpdateChecker::check(QWidget* parent, const QString& u, bool manual)
 {
-	const QString u = url();
 	if (m_running || u.isEmpty())
 		return;
 	const QUrl qurl(u);
 	if (!qurl.isValid() || (qurl.scheme() != "https" && qurl.scheme() != "http")) {
 		logInfo(QStringLiteral("Updates: invalid URL '%1'").arg(u));
+		if (manual)
+			QMessageBox::warning(parent, tr("Check for updates"), tr("'%1' is not a valid web address.").arg(u));
 		return;
 	}
 	m_running = true;
@@ -79,20 +80,24 @@ void UpdateChecker::check(QWidget* parent, bool manual)
 	connect(reply, &QNetworkReply::finished, this, [this, reply, p, manual] {
 		reply->deleteLater();
 		m_running = false;
+		auto fail = [this, p, manual](const QString& text) {
+			emit status(text);
+			if (manual && p)
+				QMessageBox::warning(p, tr("Check for updates"), text);
+		};
 		QSettings().setValue("lastUpdateCheck", QDateTime::currentDateTimeUtc());
 		if (reply->error() != QNetworkReply::NoError) {
 			logInfo(QStringLiteral("Updates: %1").arg(reply->errorString()));
 			// The server answered (404...): no version data; else no connection
-			if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid())
-				emit status(lmsg(245, "Updates: Unable to access version data"));
-			else
-				emit status(lmsg(244, "Updates: Unable to connect to the internet"));
+			fail(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid()
+				? lmsg(245, "Updates: Unable to access version data")
+				: lmsg(244, "Updates: Unable to connect to the internet"));
 			return;
 		}
 		const QByteArray data = reply->read(64 * 1024 + 1);
 		UpdateInfo info;
 		if (!parseUpdateFile(data, QSysInfo::currentCpuArchitecture(), &info)) {
-			emit status(lmsg(245, "Updates: Unable to access version data"));
+			fail(lmsg(245, "Updates: Unable to access version data"));
 			return;
 		}
 		logInfo(QStringLiteral("Latest version: %1 (this one: %2)").arg(info.versionString(), ISOLX_VERSION));

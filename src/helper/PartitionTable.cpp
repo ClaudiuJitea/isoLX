@@ -167,7 +167,9 @@ bool computeLayout(const LayoutRequest& req, PartitionLayout* out, QString* erro
 		*out = l;
 		return true;
 	}
-	const uint64_t align = std::max<uint64_t>(1, MB / ss);
+	const bool oldBios = req.oldBiosFixes && req.scheme == PS_MBR;
+	constexpr uint64_t kTrack = 63;  // sectors, with the geometry every BIOS uses for USB drives
+	const uint64_t align = oldBios ? kTrack : std::max<uint64_t>(1, MB / ss);
 	const uint64_t entriesSectors = (128 * 128) / ss;
 	uint64_t firstUsable = 1, endSector = l.totalSectors;  // end is exclusive
 	if (req.scheme == PS_GPT) {
@@ -180,9 +182,29 @@ bool computeLayout(const LayoutRequest& req, PartitionLayout* out, QString* erro
 	}
 
 	uint64_t mainStart = std::max(alignUp(firstUsable, align), align);
-	// Rufus "old BIOS fixes": the first partition starts on track 1 (63 sectors)... we keep
-	// 1 MiB alignment, which old BIOSes boot as well, and add the extra partition below.
+	const uint64_t cluster = std::max<uint64_t>(1, req.clusterSize / ss);
+	if (oldBios)
+		// Rufus: one track, rounded up to the cluster size, and twice that so that GRUB2 fits
+		mainStart = alignUp(kTrack, cluster) * 2;
 	uint64_t mainEnd = endSector;
+
+	PartitionSpec esp, msr;
+	if (req.scheme == PS_GPT && req.espSize) {
+		esp.startLba = mainStart;
+		esp.sizeLba = alignUp((req.espSize + ss - 1) / ss, align);
+		esp.typeGuid = gpt::guidFromString(gpt::ESP);
+		esp.name = "EFI System Partition";
+		esp.role = "esp";
+		mainStart += esp.sizeLba;
+	}
+	if (req.scheme == PS_GPT && req.msrSize) {
+		msr.startLba = mainStart;
+		msr.sizeLba = alignUp((req.msrSize + ss - 1) / ss, align);
+		msr.typeGuid = gpt::guidFromString(gpt::MS_RESERVED);
+		msr.name = "Microsoft Reserved Partition";
+		msr.role = "msr";
+		mainStart += msr.sizeLba;
+	}
 
 	PartitionSpec uefi;
 	if (req.uefiNtfsSize) {
@@ -198,6 +220,16 @@ bool computeLayout(const LayoutRequest& req, PartitionLayout* out, QString* erro
 		uefi.role = "uefi-ntfs";
 		mainEnd = start;
 	}
+	PartitionSpec compat;
+	if (oldBios && !req.uefiNtfsSize) {
+		// Some old BIOSes only boot from a drive with more than one partition
+		compat.startLba = alignDown(endSector - kTrack, kTrack);
+		compat.sizeLba = kTrack;
+		compat.mbrType = 0xEA;  // RUFUS_EXTRA_PARTITION_TYPE
+		compat.name = "BIOS Compatibility";
+		compat.role = "compat";
+		mainEnd = compat.startLba;
+	}
 	PartitionSpec persistence;
 	if (req.persistenceSize) {
 		uint64_t n = alignUp((req.persistenceSize + ss - 1) / ss, align);
@@ -210,6 +242,8 @@ bool computeLayout(const LayoutRequest& req, PartitionLayout* out, QString* erro
 		persistence.role = "persistence";
 		mainEnd = start;
 	}
+	if (oldBios && mainEnd > mainStart)
+		mainEnd = mainStart + alignDown(alignDown(mainEnd - mainStart, kTrack), cluster);
 	if (mainEnd <= mainStart + align) {
 		*error = "The device is too small for this layout";
 		return false;
@@ -222,11 +256,19 @@ bool computeLayout(const LayoutRequest& req, PartitionLayout* out, QString* erro
 	main.typeGuid = gpt::guidFromString(isExt(req.fs) ? gpt::LINUX_DATA : gpt::MS_BASIC_DATA);
 	main.name = "Main Data Partition";
 	main.role = "main";
+	if (esp.sizeLba)
+		l.parts.push_back(esp);
+	if (msr.sizeLba)
+		l.parts.push_back(msr);
 	l.parts.push_back(main);
 	if (req.persistenceSize)
 		l.parts.push_back(persistence);
 	if (req.uefiNtfsSize)
 		l.parts.push_back(uefi);
+	if (compat.sizeLba)
+		l.parts.push_back(compat);
+	l.diskSignature = QRandomGenerator::global()->generate() | 1;
+	l.diskGuid = gpt::randomGuid();
 	for (auto& p : l.parts)
 		if (p.uniqueGuid.isEmpty())
 			p.uniqueGuid = gpt::randomGuid();
@@ -246,7 +288,7 @@ std::vector<DiskWrite> buildPartitionTable(const PartitionLayout& l)
 	mbr[511] = (char)0xAA;
 
 	if (l.scheme == PS_MBR) {
-		put<uint32_t>(mbr, 0x1B8, QRandomGenerator::global()->generate());  // disk signature
+		put<uint32_t>(mbr, 0x1B8, l.diskSignature);
 		for (size_t i = 0; i < l.parts.size() && i < 4; i++) {
 			const auto& p = l.parts[i];
 			putMbrEntry(mbr, (int)i, p.active ? 0x80 : 0x00, p.mbrType, p.startLba, p.sizeLba);
@@ -274,7 +316,6 @@ std::vector<DiskWrite> buildPartitionTable(const PartitionLayout& l)
 			put<uint16_t>(entries, off + 56 + k * 2, name[k].unicode());
 	}
 	const uint32_t entriesCrc = crc32(reinterpret_cast<const uint8_t*>(entries.constData()), (size_t)entries.size());
-	const QByteArray diskGuid = gpt::randomGuid();
 	const uint64_t lastLba = l.totalSectors - 1;
 
 	auto header = [&](uint64_t current, uint64_t backup, uint64_t entriesLba) {
@@ -286,7 +327,7 @@ std::vector<DiskWrite> buildPartitionTable(const PartitionLayout& l)
 		put<uint64_t>(h, 32, backup);
 		put<uint64_t>(h, 40, 2 + entriesSectors);              // first usable
 		put<uint64_t>(h, 48, lastLba - 1 - entriesSectors);    // last usable
-		memcpy(h.data() + 56, diskGuid.constData(), 16);
+		memcpy(h.data() + 56, l.diskGuid.constData(), 16);
 		put<uint64_t>(h, 72, entriesLba);
 		put<uint32_t>(h, 80, 128);
 		put<uint32_t>(h, 84, 128);

@@ -396,14 +396,14 @@ bool writePbr(int fd, uint64_t volOffset, const BootSetup& s, QString* error)
 		}
 		proto::log("Confirmed new volume has a FAT16 boot sector");
 		if (s.bootType == BT_FREEDOS) {
-			if (!write_fat_16_fd_br(fp, 0)) break;
+			if (!write_fat_16_fd_br(fp, 1)) break;
 		} else if (s.bootType == BT_REACTOS) {
-			if (!write_fat_16_ros_br(fp, 0)) break;
+			if (!write_fat_16_ros_br(fp, 1)) break;
 		} else if (img && img->hasKolibriOS()) {
 			*error = "FAT16 is not supported for KolibriOS";
 			return false;
 		} else {
-			if (!write_fat_16_br(fp, 0)) break;
+			if (!write_fat_16_br(fp, 1)) break;
 		}
 		// Disk Drive ID needs to be corrected on XP
 		if (!write_partition_physical_disk_drive_id_fat16(fp))
@@ -422,17 +422,17 @@ bool writePbr(int fd, uint64_t volOffset, const BootSetup& s, QString* error)
 			proto::log(QStringLiteral("Setting %1 FAT32 boot sector for boot...").arg(which));
 			bool ok;
 			if (s.bootType == BT_FREEDOS)
-				ok = write_fat_32_fd_br(fp, 0);
+				ok = write_fat_32_fd_br(fp, 1);
 			else if (s.bootType == BT_REACTOS)
-				ok = write_fat_32_ros_br(fp, 0);
+				ok = write_fat_32_ros_br(fp, 1);
 			else if (img && img->hasKolibriOS())
-				ok = write_fat_32_kos_br(fp, 0);
+				ok = write_fat_32_kos_br(fp, 1);
 			else if (img && img->hasBootmgrBios())
-				ok = write_fat_32_pe_br(fp, 0);
+				ok = write_fat_32_pe_br(fp, 1);
 			else if (img && img->hasWinPE())
-				ok = write_fat_32_nt_br(fp, 0);
+				ok = write_fat_32_nt_br(fp, 1);
 			else
-				ok = write_fat_32_br(fp, 0);
+				ok = write_fat_32_br(fp, 1);
 			// Disk Drive ID needs to be corrected on XP
 			if (!ok || !write_partition_physical_disk_drive_id_fat32(fp)) {
 				*error = "Could not write the FAT32 partition boot record";

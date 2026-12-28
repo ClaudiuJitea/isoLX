@@ -481,7 +481,7 @@ QByteArray makeVhdFixedFooter(uint64_t size)
 	putBe32(f + 8, 2);                     // features: reserved bit, always set
 	putBe32(f + 12, 0x00010000);           // format version 1.0
 	putBe64(f + 16, ~(uint64_t)0);         // no dynamic header
-	const qint64 epoch2000 = QDateTime(QDate(2000, 1, 1), QTime(0, 0), QTimeZone::UTC).toSecsSinceEpoch();
+	const qint64 epoch2000 = QDateTime(QDate(2000, 1, 1), QTime(0, 0), QTimeZone::utc()).toSecsSinceEpoch();
 	putBe32(f + 24, (uint32_t)(QDateTime::currentSecsSinceEpoch() - epoch2000));
 	// Creator "win ": readers such as qemu then take the size field as the disk size
 	// instead of rounding it down to the CHS geometry, which is what Windows does too.

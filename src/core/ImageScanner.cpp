@@ -13,7 +13,9 @@
 #include "core/Util.h"
 
 #include <QFile>
+#include <QElapsedTimer>
 #include <QFileInfo>
+#include <QProcess>
 #include <QRegularExpression>
 
 namespace isolx {
@@ -244,6 +246,49 @@ void scanRawHeader(QFile& f, ImageReport* r)
 		r->isBootableImg = 1;
 }
 
+// Bytes missing at the end of an ISO, going by the size in its primary volume descriptor
+// (Rufus: mismatch_size). 0 when the size is right, or not declared.
+uint64_t missingIsoBytes(QFile& f)
+{
+	if (!f.seek(16 * 2048))
+		return 0;
+	const QByteArray pvd = f.read(2048);
+	if (pvd.size() < 132 || !pvd.startsWith(QByteArray("\x01" "CD001", 6)))
+		return 0;
+	auto u = [&pvd](int i) { return (uint64_t)(uint8_t)pvd[i]; };
+	const uint64_t blocks = u(80) | u(81) << 8 | u(82) << 16 | u(83) << 24;
+	const uint64_t declared = blocks * (u(128) | u(129) << 8);
+	const uint64_t actual = (uint64_t)f.size();
+	return declared > actual ? declared - actual : 0;
+}
+
+// The first bytes of a compressed image. Empty, with *error, when it can't be decompressed.
+QByteArray peekCompressed(const QStringList& cmd, const std::atomic_bool* cancel, QString* error)
+{
+	constexpr qint64 kWanted = 1024;
+	QProcess p;
+	p.start(cmd.first(), cmd.mid(1));
+	QByteArray head;
+	QElapsedTimer t;
+	t.start();
+	if (p.waitForStarted(10000)) {
+		while (head.size() < kWanted && t.elapsed() < 20000 && !(cancel && cancel->load())) {
+			p.waitForReadyRead(200);
+			head += p.read(kWanted - head.size());
+			if (p.state() == QProcess::NotRunning && p.bytesAvailable() == 0)
+				break;
+		}
+	}
+	if (head.isEmpty()) {
+		*error = QString::fromUtf8(p.readAllStandardError()).trimmed();
+		if (error->isEmpty())
+			*error = p.error() == QProcess::UnknownError ? QStringLiteral("no data") : p.errorString();
+	}
+	p.kill();  // it only had to produce the first block
+	p.waitForFinished(5000);
+	return head;
+}
+
 }  // namespace
 
 QString detectCompression(const QByteArray& h)
@@ -297,11 +342,28 @@ bool scanImage(const QString& path, ImageReport* report, QString* error, const s
 	r.compression = detectCompression(head);
 	if (!r.compression.isEmpty()) {
 		r.isCompressed = true;
-		if (decompressorCommand(r.compression, path).isEmpty()) {
+		const QStringList cmd = decompressorCommand(r.compression, path);
+		if (cmd.isEmpty()) {
 			*error = QStringLiteral("This image is compressed with '%1' but no decompressor was found. "
 				"Install the matching tool (gzip, xz, zstd, bzip2 or unzip).").arg(r.compression);
 			return false;
 		}
+		// Rufus checks the first sector of the decompressed data too: a .tar.gz or a .zip of
+		// documents is not a disk image. isoLX only warns, as some boards boot without an MBR.
+		QString peekErr;
+		const QByteArray first = peekCompressed(cmd, cancel, &peekErr);
+		if (cancel && cancel->load()) {
+			*error = QStringLiteral("Scan cancelled");
+			return false;
+		}
+		if (first.isEmpty()) {
+			*error = QStringLiteral("This image could not be decompressed, it may be damaged: %1").arg(peekErr);
+			return false;
+		}
+		r.noBootMarker = !(first.size() >= 512 && (uint8_t)first[510] == 0x55 && (uint8_t)first[511] == 0xAA) &&
+		                 first.mid(512, 8) != "EFI PART";
+		if (r.noBootMarker)
+			logInfo("  WARNING: The compressed data does not start like a disk image (no MBR or GPT)");
 		// Compressed images are disk images (Rufus: compressed .img, .img.xz, ...).
 		r.isBootableImg = 1;
 		r.label = QFileInfo(path).completeBaseName();
@@ -335,11 +397,15 @@ bool scanImage(const QString& path, ImageReport* report, QString* error, const s
 
 	f.seek(0);
 	scanRawHeader(f, &r);
+	const uint64_t missing = missingIsoBytes(f);
 	f.close();
 
 	IsoReader iso;
 	if (iso.open(path)) {
 		r.isIso = true;
+		r.missingBytes = missing;
+		if (missing)
+			logInfo(QStringLiteral("  WARNING: This ISO is truncated: %1 of data is missing").arg(formatSize(missing)));
 		r.isUdf = iso.isUdf();
 		r.label = iso.label();
 		r.rh8Derivative = isRedHat8Derivative(r.label);

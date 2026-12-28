@@ -27,11 +27,14 @@ namespace isolx {
 
 namespace {
 
-// Port of sanitize_filename(): characters FAT/exFAT/NTFS can't store
+// Port of sanitize_filename(): characters FAT/exFAT/NTFS can't store. Names that would leave
+// the directory ("..", "../x") are never valid, but a crafted image can hold them.
 QString sanitize(const QString& name, int fs, bool* changed)
 {
 	static const QString bad = QStringLiteral("*?<>:|\"\\");
 	QString out = name;
+	out.replace('/', '_');
+	out.replace(QChar(0), '_');
 	if (!isExt(fs)) {
 		for (QChar& c : out)
 			if (bad.contains(c) || c.unicode() < 0x20)
@@ -39,9 +42,9 @@ QString sanitize(const QString& name, int fs, bool* changed)
 		// Trailing dots and spaces are not allowed on FAT/NTFS
 		while (out.endsWith('.') || out.endsWith(' '))
 			out.chop(1);
-		if (out.isEmpty())
-			out = "_";
 	}
+	if (out.isEmpty() || out == "." || out == "..")
+		out = "_";
 	*changed = out != name;
 	return out;
 }
@@ -49,6 +52,65 @@ QString sanitize(const QString& name, int fs, bool* changed)
 bool supportsSymlinks(int fs)
 {
 	return isExt(fs) || fs == FS_NTFS;
+}
+
+// Whether a link in a directory 'depth' levels below the root can only lead inside the root.
+// The ".." must come first: they then go through real directories. Links that follow this rule
+// can be chained without ever leaving the root.
+bool linkStaysInside(const QString& target, int depth)
+{
+	if (target.startsWith('/'))
+		return false;
+	bool leading = true;
+	const QStringList parts = target.split('/', Qt::SkipEmptyParts);
+	for (const QString& p : parts) {
+		if (p == ".")
+			continue;
+		if (p != "..") {
+			leading = false;
+			continue;
+		}
+		if (!leading || --depth < 0)
+			return false;
+	}
+	return true;
+}
+
+// Owns a file descriptor
+class Fd {
+public:
+	explicit Fd(int fd = -1) : m_fd(fd) {}
+	~Fd() { if (m_fd >= 0) ::close(m_fd); }
+	Fd(const Fd&) = delete;
+	Fd& operator=(const Fd&) = delete;
+	void reset(int fd) { if (m_fd >= 0) ::close(m_fd); m_fd = fd; }
+	int get() const { return m_fd; }
+
+private:
+	int m_fd;
+};
+
+// Opens the directory 'comps' below 'root' one component at a time and without following
+// symbolic links, so that nothing the image contains can lead outside of the target.
+// Missing directories are created, and *created is set. Returns -1 with errno on failure.
+int openDirBelow(int root, const QStringList& comps, bool* created)
+{
+	int fd = fcntl(root, F_DUPFD_CLOEXEC, 0);
+	for (const QString& c : comps) {
+		if (fd < 0)
+			return -1;
+		const QByteArray name = c.toUtf8();
+		int next = openat(fd, name.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (next < 0 && errno == ENOENT && mkdirat(fd, name.constData(), 0755) == 0) {
+			*created = true;
+			next = openat(fd, name.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		}
+		const int e = errno;
+		::close(fd);
+		errno = e;
+		fd = next;
+	}
+	return fd;
 }
 
 }  // namespace
@@ -72,6 +134,14 @@ bool extractIso(const QString& image, const QString& destDir, const ExtractOptio
 		*error = iso.lastError();
 		return false;
 	}
+	const Fd root(open(destDir.toUtf8().constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+	if (root.get() < 0) {
+		*error = QStringLiteral("Could not open '%1': %2").arg(destDir, strerror(errno));
+		return false;
+	}
+	// The directory of the last file: most files follow others of the same directory
+	Fd dirFd;
+	QStringList dirComps;
 	proto::log(QStringLiteral("Extracting files from %1 image...").arg(iso.isUdf() ? "UDF" : "ISO9660"));
 	proto::status("Copying ISO files...");
 	QElapsedTimer lastReport;
@@ -96,10 +166,25 @@ bool extractIso(const QString& image, const QString& destDir, const ExtractOptio
 		}
 		const QString rel = (comps.isEmpty() ? QString() : "/" + comps.join('/')) + "/" + name;
 		const QString full = destDir + rel;
-		const QByteArray fullB = full.toUtf8();
+		const QByteArray nameB = name.toUtf8();
 
+		if (dirFd.get() < 0 || comps != dirComps) {
+			// Some ISOs list files in directories that were never declared: create the parents
+			bool created = false;
+			dirFd.reset(openDirBelow(root.get(), comps, &created));
+			dirComps = comps;
+			if (dirFd.get() < 0) {
+				failure = QStringLiteral("Could not create directory '%1': %2").arg("/" + comps.join('/'), strerror(errno));
+				return false;
+			}
+			if (created)
+				proto::log(QStringLiteral("WARNING: Directory '/%1' was improperly mastered on the source image").arg(comps.join('/')));
+		}
 		if (e.isDir) {
-			if (mkdir(fullB.constData(), 0755) < 0 && errno != EEXIST) {
+			struct stat st;
+			if (mkdirat(dirFd.get(), nameB.constData(), 0755) < 0 &&
+			    (errno != EEXIST || fstatat(dirFd.get(), nameB.constData(), &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+			     !S_ISDIR(st.st_mode))) {
 				failure = QStringLiteral("Could not create directory '%1': %2").arg(rel, strerror(errno));
 				return false;
 			}
@@ -114,8 +199,12 @@ bool extractIso(const QString& image, const QString& destDir, const ExtractOptio
 			return true;
 		}
 		if (e.isSymlink) {
-			if (supportsSymlinks(fs) && !e.symlinkTarget.isEmpty()) {
-				if (symlink(e.symlinkTarget.toUtf8().constData(), fullB.constData()) < 0)
+			if (supportsSymlinks(fs) && !e.symlinkTarget.isEmpty() && !linkStaysInside(e.symlinkTarget, (int)comps.size())) {
+				// Followed by root in the next steps, it could change files of this computer
+				proto::log(QStringLiteral("  Ignoring symbolic link '%1' -> '%2': it leads outside of the image").arg(rel, e.symlinkTarget));
+				stats->skipped++;
+			} else if (supportsSymlinks(fs) && !e.symlinkTarget.isEmpty()) {
+				if (symlinkat(e.symlinkTarget.toUtf8().constData(), dirFd.get(), nameB.constData()) < 0)
 					proto::log(QStringLiteral("  Could not create symlink '%1': %2").arg(rel, strerror(errno)));
 			} else {
 				proto::log(QStringLiteral("  Ignoring symbolic link '%1' -> '%2'").arg(rel, e.symlinkTarget));
@@ -136,6 +225,7 @@ bool extractIso(const QString& image, const QString& destDir, const ExtractOptio
 			};
 			if (!opts.splitWim(e.path(), swm, e.size, onPct, &failure))
 				return false;
+			stats->splitWims << swm.mid(destDir.size());
 			stats->bytes += e.size;
 			stats->files++;
 			return true;
@@ -147,24 +237,22 @@ bool extractIso(const QString& image, const QString& destDir, const ExtractOptio
 		if (verbose())
 			proto::log(QStringLiteral("Extracting: %1 (%2)").arg(rel, formatSize(e.size)));
 
-		// Some ISOs list files in directories that were never declared: create the parents
-		const QString parent = QFileInfo(full).path();
-		if (!QFileInfo::exists(parent)) {
-			proto::log(QStringLiteral("WARNING: Directory '%1' was improperly mastered on the source image").arg(parent.mid(destDir.size())));
-			QDir().mkpath(parent);
-		}
-		int fd = open(fullB.constData(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+		constexpr int kCreate = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC;
+		int fd = openat(dirFd.get(), nameB.constData(), kCreate, 0644);
+		if (fd < 0 && errno == ELOOP && unlinkat(dirFd.get(), nameB.constData(), 0) == 0)
+			fd = openat(dirFd.get(), nameB.constData(), kCreate, 0644);  // replace the link, don't write through it
 		if (fd < 0) {
 			failure = QStringLiteral("Unable to create file '%1': %2").arg(rel, strerror(errno));
 			return false;
 		}
-		if (e.size > 0 && posix_fallocate(fd, 0, (off_t)e.size) != 0) {
-			// Not all file systems support it, it is only an optimisation
-		}
+		// Reserve the space, against fragmentation. Not posix_fallocate(): on FAT and exFAT it
+		// writes zeros over the whole file first. Not supported everywhere, and optional.
+		if (e.size > 0)
+			fallocate(fd, FALLOC_FL_KEEP_SIZE, 0, (off_t)e.size);
 		QCryptographicHash md5(QCryptographicHash::Md5);
 		auto writeAll = [&](const uint8_t* data, size_t len) {
 			if (opts.computeMd5)
-				md5.addData(QByteArrayView(data, (qsizetype)len));
+				md5.addData(QByteArray::fromRawData(reinterpret_cast<const char*>(data), (qsizetype)len));
 			while (len > 0) {
 				ssize_t w = write(fd, data, len);
 				if (w < 0) {
@@ -204,7 +292,7 @@ bool extractIso(const QString& image, const QString& destDir, const ExtractOptio
 			if (writeOk) {
 				writeOk = writeAll(reinterpret_cast<const uint8_t*>(content.constData()), (size_t)content.size());
 				if (ftruncate(fd, (off_t)content.size()) < 0) {
-					// Only matters if the file shrank, which fallocate may have grown: report it
+					// It also releases the space reserved for a file that shrank
 					failure = QStringLiteral("Error writing '%1': %2").arg(rel, strerror(errno));
 					writeOk = false;
 				}

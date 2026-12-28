@@ -42,7 +42,6 @@ QJsonObject Job::toJson() const
 	o["imagePath"] = imagePath;
 	o["compression"] = compression;
 	o["extraPartitions"] = extraPartitions;
-	o["oldBiosFixes"] = oldBiosFixes;
 	o["zeroDrive"] = zeroDrive;
 	o["verbose"] = verbose;
 	o["allowDualUefiBios"] = allowDualUefiBios;
@@ -62,6 +61,11 @@ QJsonObject Job::toJson() const
 	o["unattendXml"] = unattendXml;
 	o["validateMd5"] = validateMd5;
 	o["persistenceSize"] = QString::number(persistenceSize);
+	o["verifyWrite"] = verifyWrite;
+	o["extendedLabel"] = extendedLabel;
+	o["oldBiosFixes"] = oldBiosFixes;
+	o["winToGoIndex"] = winToGoIndex;
+	o["ejectWhenDone"] = ejectWhenDone;
 	return o;
 }
 
@@ -93,7 +97,6 @@ bool Job::fromJson(const QJsonObject& o, Job* j, QString* error)
 	j->imagePath = o["imagePath"].toString();
 	j->compression = o["compression"].toString();
 	j->extraPartitions = (uint8_t)o["extraPartitions"].toInt();
-	j->oldBiosFixes = o["oldBiosFixes"].toBool();
 	j->zeroDrive = o["zeroDrive"].toBool();
 	j->verbose = o["verbose"].toBool();
 	j->allowDualUefiBios = o["allowDualUefiBios"].toBool();
@@ -113,6 +116,11 @@ bool Job::fromJson(const QJsonObject& o, Job* j, QString* error)
 	j->unattendXml = o["unattendXml"].toString();
 	j->validateMd5 = o["validateMd5"].toBool();
 	j->persistenceSize = o["persistenceSize"].toString().toULongLong();
+	j->verifyWrite = o["verifyWrite"].toBool();
+	j->extendedLabel = o["extendedLabel"].toBool();
+	j->oldBiosFixes = o["oldBiosFixes"].toBool();
+	j->winToGoIndex = o["winToGoIndex"].toInt();
+	j->ejectWhenDone = o["ejectWhenDone"].toBool();
 
 	if (!j->device.startsWith("/dev/") || j->device.contains("..")) {
 		*error = "Invalid device path";
@@ -163,6 +171,22 @@ bool Job::fromJson(const QJsonObject& o, Job* j, QString* error)
 		}
 		if (j->persistenceSize < 256ull * 1024 * 1024 || (j->expectedSize && j->persistenceSize >= j->expectedSize)) {
 			*error = "Invalid persistence partition size";
+			return false;
+		}
+	}
+	if (j->verifyWrite && j->mode != Mode::IsoExtract && j->mode != Mode::DDImage) {
+		*error = "Only a written image can be verified";
+		return false;
+	}
+	if (j->oldBiosFixes && (j->partitionScheme != PS_MBR || j->mode == Mode::DDImage || j->mode == Mode::SaveImage)) {
+		*error = "The fixes for old BIOSes need an MBR partition table";
+		return false;
+	}
+	if (j->winToGoIndex != 0) {
+		const bool gpt = j->partitionScheme == PS_GPT && j->targetSystem == TT_UEFI;
+		if (j->winToGoIndex < 0 || j->mode != Mode::IsoExtract || j->fs != FS_NTFS || (!gpt && j->partitionScheme != PS_MBR) ||
+		    j->persistenceSize != 0 || j->validateMd5) {
+			*error = "Invalid Windows To Go options";
 			return false;
 		}
 	}
@@ -222,6 +246,8 @@ QString Job::describe() const
 	if (checkBadBlocks)
 		s << QStringLiteral("Bad blocks check: %1%2").arg(badBlocksPassesName(badBlocksType),
 			detectFakes ? ", with fake drive detection" : "");
+	if (verifyWrite)
+		s << QStringLiteral("Verify after writing: Yes");
 	if (mode != Mode::DDImage) {
 		s << QStringLiteral("Partition scheme: %1").arg(ps[partitionScheme]);
 		s << QStringLiteral("Target system: %1").arg(dualBiosUefi ? "BIOS or UEFI" : (targetSystem == TT_UEFI ? "UEFI (non CSM)" : "BIOS (or UEFI-CSM)"));
@@ -229,6 +255,8 @@ QString Job::describe() const
 			clusterSize ? clusterLabel(clusterSize) : QStringLiteral("default"));
 		s << QStringLiteral("Volume label: '%1'").arg(label);
 		s << QStringLiteral("Quick format: %1").arg(quickFormat ? "Yes" : "No");
+		if (extendedLabel)
+			s << QStringLiteral("Extended label and icon files: Yes");
 		if (extraPartitions & XP_UEFI_NTFS)
 			s << QStringLiteral("Extra partition: UEFI:NTFS");
 		if (bootType != BT_NON_BOOTABLE && targetSystem == TT_BIOS) {

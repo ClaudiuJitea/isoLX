@@ -25,13 +25,13 @@ public:
 	// At startup: asks the update policy once (Rufus MSG_004), then checks if due
 	void checkAtStartup(QWidget* parent);
 	// "Check Now": always checks, and reports "no new version" and errors too
-	void checkNow(QWidget* parent);
+	void checkNow(QWidget* parent, const QString& url);
 
 signals:
 	void status(const QString& text);
 
 private:
-	void check(QWidget* parent, bool manual);
+	void check(QWidget* parent, const QString& url, bool manual);
 	QNetworkAccessManager* m_nam;
 	bool m_running = false;
 };

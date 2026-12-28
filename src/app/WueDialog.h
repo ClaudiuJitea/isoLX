@@ -15,7 +15,9 @@
 
 class QCheckBox;
 class QComboBox;
+class QLabel;
 class QLineEdit;
+class QPushButton;
 class QVBoxLayout;
 
 namespace isolx {
@@ -25,7 +27,8 @@ class WueDialog : public QDialog {
 
 public:
 	// 'mask' preselects options (UNATTEND_* flags); S-Mode is only offered in expert mode
-	WueDialog(const ImageReport& img, int mask, bool expertMode, const QString& username, int editionIndex,
+	// windowsToGo: the options of a Windows that runs from the drive, and the edition to install
+	WueDialog(const ImageReport& img, bool windowsToGo, int mask, bool expertMode, const QString& username, int editionIndex,
 	          QWidget* parent = nullptr);
 
 	int flags() const { return m_flags; }        // valid after accept()
@@ -44,10 +47,13 @@ private:
 	void addOption(int flag, const QString& text, const QString& tip, QWidget* extra = nullptr);
 	QCheckBox* box(int flag) const;
 	void updateSilentVisibility();
+	void checkUsername();
 	bool confirmSilent();
 
 	QList<Option> m_options;
 	QLineEdit* m_user = nullptr;
+	QLabel* m_userHint = nullptr;
+	QPushButton* m_ok = nullptr;
 	QComboBox* m_edition = nullptr;
 	QWidget* m_silentRow = nullptr;
 	int m_offered = 0;

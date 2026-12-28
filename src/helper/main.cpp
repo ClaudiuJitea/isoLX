@@ -155,7 +155,8 @@ int main(int argc, char** argv)
 	}
 	setVerbose(job.verbose);
 	if (job.mode == Job::Mode::SaveImage) {
-		const int outFd = openAsUser(job.imagePath, &error, O_RDWR | O_CREAT | O_TRUNC | O_NOFOLLOW);
+		// Not O_TRUNC: the file is only emptied once the drive has been validated
+		const int outFd = openAsUser(job.imagePath, &error, O_RDWR | O_CREAT | O_NOFOLLOW);
 		if (outFd < 0) {
 			proto::done(false, error);
 			return 1;

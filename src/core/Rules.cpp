@@ -376,8 +376,8 @@ bool oldBiosFixesApplicable(const RulesContext& c, int pt, int targetSystem)
 {
 	if (pt != PS_MBR || targetSystem != TT_BIOS || c.bootType == BT_NON_BOOTABLE)
 		return false;
-	if (c.bootType == BT_IMAGE && c.image && (!c.image->isBiosBootable() || c.image->isDDOnly()))
-		return false;
+	if (c.bootType == BT_IMAGE)
+		return c.image && c.image->isBiosBootable() && !c.image->isDDOnly();
 	return true;
 }
 

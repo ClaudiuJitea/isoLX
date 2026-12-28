@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "core/Util.h"
+#include "core/Localization.h"
 #include "core/Types.h"
 
 #include <QCoreApplication>
@@ -47,11 +48,18 @@ QString sizeLabel(uint64_t size)
 	return s;
 }
 
+QString formatDuration(int64_t seconds)
+{
+	const int64_t s = seconds > 0 ? seconds : 0;
+	return QStringLiteral("%1:%2:%3").arg(s / 3600, 2, 10, QLatin1Char('0'))
+		.arg(s / 60 % 60, 2, 10, QLatin1Char('0')).arg(s % 60, 2, 10, QLatin1Char('0'));
+}
+
 QString clusterLabel(uint32_t bytes)
 {
 	if (bytes < 1024)
-		return QStringLiteral("%1 bytes").arg(bytes);
-	return QStringLiteral("%1 kilobytes").arg(bytes / 1024);
+		return QStringLiteral("%1 %2").arg(bytes).arg(lmsg(26, "bytes"));
+	return QStringLiteral("%1 %2").arg(bytes / 1024).arg(lmsg(27, "kilobytes"));
 }
 
 QString toValidLabel(const QString& label, int fsType)
@@ -110,6 +118,15 @@ QString readTextFile(const QString& path)
 	if (!f.open(QIODevice::ReadOnly))
 		return QString();
 	return QString::fromUtf8(f.readAll()).trimmed();
+}
+
+QString stateDir()
+{
+	// QStandardPaths::StateLocation needs Qt 6.7. Relative values must be ignored (XDG)
+	QString base = qEnvironmentVariable("XDG_STATE_HOME");
+	if (!base.startsWith('/'))
+		base = QDir::homePath() + "/.local/state";
+	return base + "/isolx";
 }
 
 static QString appDir()

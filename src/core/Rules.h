@@ -71,7 +71,7 @@ PersistenceScale persistenceScale(uint64_t diskSize, uint64_t projectedSize, uin
 uint64_t persistenceBytes(uint64_t pos, int unit);
 
 uint8_t extraPartitions(const RulesContext& c, int fs, int targetSystem, bool ddMode, uint64_t persistenceSize);
-// Whether "Add fixes for old BIOSes" applies
+// Whether Rufus offers its fixes for old BIOSes: an MBR drive that boots with a BIOS
 bool oldBiosFixesApplicable(const RulesContext& c, int partitionScheme, int targetSystem);
 // Mask of file systems we can create, from the mkfs tools found on this system
 uint32_t detectAvailableFileSystems(QStringList* missing = nullptr);

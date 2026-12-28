@@ -7,5 +7,5 @@ Exec=isolx %f
 Icon=isolx
 Terminal=false
 Categories=System;Filesystem;
-MimeType=application/x-cd-image;application/x-iso9660-image;application/x-raw-disk-image;
+MimeType=application/vnd.efi.iso;application/vnd.efi.img;application/x-cd-image;application/x-iso9660-image;application/x-raw-disk-image;application/x-raw-disk-image-xz-compressed;application/x-vhd-disk;application/x-vhdx-disk;application/x-virtualbox-vhd;application/x-virtualbox-vhdx;
 Keywords=usb;iso;bootable;format;flash;

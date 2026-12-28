@@ -48,7 +48,8 @@ uint64_t inputPosition(qint64 pid, const QString& image)
 
 }  // namespace
 
-bool writeImage(BlockDevice& dev, const QString& image, const QString& compression, QString* error)
+bool writeImage(BlockDevice& dev, const QString& image, const QString& compression, QList<BlockDigest>* digests,
+                QString* error)
 {
 	uint64_t imageSize = (uint64_t)QFileInfo(image).size();
 	QFile file;
@@ -156,6 +157,8 @@ bool writeImage(BlockDevice& dev, const QString& image, const QString& compressi
 		}
 		if (!dev.writeAt(written, buf.constData(), len, error))
 			return false;
+		if (digests)
+			digests->append(digestBlock(written, buf.constData(), len));
 		written += (uint64_t)n;
 		sinceSync += (uint64_t)n;
 		if (sinceSync >= kSyncEvery) {

@@ -35,9 +35,13 @@ int fetch(QNetworkAccessManager& nam, QProgressDialog& dlg, const QString& url, 
 	QEventLoop loop;
 	QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
 	QObject::connect(&dlg, &QProgressDialog::canceled, reply, &QNetworkReply::abort);
-	QObject::connect(reply, &QNetworkReply::downloadProgress, &dlg, [&dlg, reply](qint64 got, qint64 total) {
-		if (got > kMaxSize)
+	bool tooLarge = false;
+	QObject::connect(reply, &QNetworkReply::downloadProgress, &dlg, [&dlg, &tooLarge, reply](qint64 got, qint64 total) {
+		if (got > kMaxSize) {
+			tooLarge = true;
 			reply->abort();
+			return;
+		}
 		if (total > 0) {
 			dlg.setMaximum(1000);
 			dlg.setValue((int)(got * 1000 / total));
@@ -48,7 +52,8 @@ int fetch(QNetworkAccessManager& nam, QProgressDialog& dlg, const QString& url, 
 	if (reply->error() == QNetworkReply::NoError && status == 200) {
 		*data = reply->readAll();
 	} else if (reply->error() == QNetworkReply::OperationCanceledError) {
-		*error = dlg.wasCanceled() ? QObject::tr("Download cancelled") : QObject::tr("File too large");
+		*error = dlg.wasCanceled() ? QObject::tr("Download cancelled") : tooLarge ? QObject::tr("File too large")
+		                           : QObject::tr("The server stopped responding");
 	} else {
 		*error = reply->errorString();
 	}

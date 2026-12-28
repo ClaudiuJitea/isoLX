@@ -49,9 +49,12 @@ bool validateTargetDevice(const QString& path, uint64_t expectedSize, QString* k
 bool unmountAll(const QString& kernelName, QStringList* unmounted, QString* error);
 // Processes that hold the disk or one of its partitions open (port of process.c)
 QStringList processesUsing(const QString& kernelName);
+// Ask the drive to eject its medium (SCSI START STOP UNIT), once nothing is mounted. A USB stick
+// then reports no medium until it is plugged in again: it can be removed.
+bool ejectDrive(const QString& kernelName, QString* error);
 // Wait for /dev/<partition> nodes to appear (after BLKRRPART)
 bool waitForPartitions(const QString& kernelName, int count, int timeoutMs);
-// Run an external tool without a shell. Output goes to the log.
+// Run an external tool without a shell. Output goes to the log. timeoutMs 0: no limit.
 bool runTool(const QStringList& argv, QString* error, int timeoutMs = 30 * 60 * 1000);
 
 }  // namespace isolx

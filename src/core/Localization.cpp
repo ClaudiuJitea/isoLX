@@ -81,8 +81,6 @@ bool LocFile::load(const QString& path, QString* error)
 bool LocFile::parse(const QByteArray& data, QString* error)
 {
 	m_langs.clear();
-	m_english.clear();
-	m_englishFolded.clear();
 	const QStringList lines = QString::fromUtf8(data).split('\n');
 	LocLanguage* cur = nullptr;
 	QString group, key;
@@ -99,7 +97,7 @@ bool LocFile::parse(const QByteArray& data, QString* error)
 		if (t.startsWith('"') && text && (line.startsWith(' ') || line.startsWith('\t'))) {
 			int p = (int)line.indexOf('"');
 			if (!readQuoted(line, &p, text)) {
-				*error = QStringLiteral("rufus.loc:%1: unterminated string").arg(ln + 1);
+				*error = QStringLiteral("line %1: unterminated string").arg(ln + 1);
 				return false;
 			}
 			continue;
@@ -118,7 +116,7 @@ bool LocFile::parse(const QByteArray& data, QString* error)
 			group.clear();
 			QString code, name;
 			if (!readQuoted(t, &p, &code)) {
-				*error = QStringLiteral("rufus.loc:%1: bad language line").arg(ln + 1);
+				*error = QStringLiteral("line %1: bad language line").arg(ln + 1);
 				return false;
 			}
 			while (p < t.size() && t[p] == ' ')
@@ -162,7 +160,7 @@ bool LocFile::parse(const QByteArray& data, QString* error)
 			QString& s = cur->strings[key];
 			s.clear();
 			if (!readQuoted(t, &e, &s)) {
-				*error = QStringLiteral("rufus.loc:%1: unterminated string").arg(ln + 1);
+				*error = QStringLiteral("line %1: unterminated string").arg(ln + 1);
 				return false;
 			}
 			text = &s;
@@ -172,11 +170,35 @@ bool LocFile::parse(const QByteArray& data, QString* error)
 			break;   // other commands (font, size, move...) are about Windows dialog layout
 		}
 	}
-	const LocLanguage* en = language("en-US");
-	if (!en) {
-		*error = "rufus.loc has no en-US section";
+	if (!language("en-US")) {
+		*error = "The translation file has no en-US section";
 		return false;
 	}
+	buildIndex();
+	return true;
+}
+
+bool LocFile::merge(const QString& path, QString* error)
+{
+	LocFile other;
+	if (!other.load(path, error))
+		return false;
+	for (LocLanguage& l : m_langs)
+		if (const LocLanguage* add = other.language(l.code))
+			for (auto it = add->strings.cbegin(); it != add->strings.cend(); ++it)
+				if (!l.strings.contains(it.key()))
+					l.strings.insert(it.key(), it.value());
+	buildIndex();
+	return true;
+}
+
+void LocFile::buildIndex()
+{
+	m_english.clear();
+	m_englishFolded.clear();
+	const LocLanguage* en = language("en-US");
+	if (!en)
+		return;
 	for (auto it = en->strings.cbegin(); it != en->strings.cend(); ++it) {
 		const QString norm = toQtArgs(it.value());
 		m_english[norm].append(it.key());
@@ -189,7 +211,6 @@ bool LocFile::parse(const QByteArray& data, QString* error)
 				const bool am = a.startsWith("MSG_"), bm = b.startsWith("MSG_");
 				return am != bm ? am : a < b;
 			});
-	return true;
 }
 
 const LocLanguage* LocFile::language(const QString& code) const

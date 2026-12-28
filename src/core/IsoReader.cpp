@@ -182,9 +182,10 @@ bool IsoReader::walkIso(const QString& path, const Visitor& visitor, int depth)
 		e.dir = path;
 		if (st->rr.b3_rock == yep) {
 			e.name = QString::fromUtf8(st->filename);
-			e.isSymlink = st->rr.psz_symlink != nullptr;
+			const char* target = st->rr.psz_symlink;  // a copy: the structure is packed, and not aligned
+			e.isSymlink = target != nullptr;
 			if (e.isSymlink)
-				e.symlinkTarget = QString::fromUtf8(st->rr.psz_symlink);
+				e.symlinkTarget = QString::fromUtf8(target);
 			e.deepDirectory = (st->rr.u_su_fields & ISO_ROCK_SUF_PL) != 0;
 		} else {
 			std::vector<char> translated(strlen(st->filename) + 1);

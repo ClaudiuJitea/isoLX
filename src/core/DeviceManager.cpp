@@ -12,11 +12,15 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QRegularExpression>
 #include <QSocketNotifier>
 #include <QTextStream>
 
 #include <linux/netlink.h>
+#include <cerrno>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 namespace isolx {
@@ -220,6 +224,31 @@ QSet<QString> systemDisks()
 	return disks;
 }
 
+QSet<QString> disksOfFile(const QString& path)
+{
+	QSet<QString> disks;
+	struct stat st;
+	if (stat(QFile::encodeName(path).constData(), &st) != 0)
+		return disks;
+	const QString majmin = QStringLiteral("%1:%2").arg(major(st.st_dev)).arg(minor(st.st_dev));
+	const QString sys = QFileInfo("/sys/dev/block/" + majmin).canonicalFilePath();
+	if (!sys.isEmpty()) {
+		baseDisks(QFileInfo(sys).fileName(), disks);
+		return disks;
+	}
+	// btrfs and others have an anonymous device number: go by the source of the mount
+	for (const MountEntry& m : readMounts())
+		if (m.majmin == majmin && m.source.startsWith("/dev/"))
+			baseDisks(kernelName(m.source), disks);
+	return disks;
+}
+
+bool isMmcHardwareArea(const QString& name)
+{
+	static const QRegularExpression re(QStringLiteral("^mmcblk\\d+(boot\\d+|rpmb|gp\\d+)$"));
+	return re.match(name).hasMatch();
+}
+
 bool queryDevice(const QString& name, DeviceInfo* out)
 {
 	const QString sys = "/sys/block/" + name;
@@ -238,6 +267,10 @@ bool queryDevice(const QString& name, DeviceInfo* out)
 	const QString canon = QFileInfo(sys).canonicalFilePath();
 	d.isUsb = canon.contains("/usb");
 	d.isCard = name.startsWith("mmcblk");
+	// "SD" is a card, "MMC" is nearly always the eMMC soldered in the computer, which can hold
+	// another system: hidden by default, like a hard drive
+	if (d.isCard && readTextFile(sys + "/device/type") == "MMC")
+		d.isHdd = true;
 
 	const auto props = udevProperties(sys);
 	d.vendor = udevString(props, "ID_VENDOR_ENC", "ID_VENDOR");
@@ -303,14 +336,16 @@ bool queryDevice(const QString& name, DeviceInfo* out)
 	return true;
 }
 
-QList<DeviceInfo> enumerateDevices(const EnumerateOptions& opts)
+QList<DeviceInfo> enumerateDevices(const EnumerateOptions& opts, int* hidden)
 {
 	static const char* const skip[] = { "loop", "ram", "zram", "dm-", "md", "sr", "fd", "nbd", "mtdblock", "drbd" };
 	QList<DeviceInfo> list;
+	if (hidden)
+		*hidden = 0;
 	const QSet<QString> sysDisks = systemDisks();
 	const QStringList names = QDir("/sys/block").entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name);
 	for (const QString& n : names) {
-		bool skipped = false;
+		bool skipped = isMmcHardwareArea(n);
 		for (const char* s : skip)
 			if (n.startsWith(QLatin1String(s)))
 				skipped = true;
@@ -325,15 +360,16 @@ QList<DeviceInfo> enumerateDevices(const EnumerateOptions& opts)
 			continue;
 		}
 		bool show = false;
-		if (d.isCard)
-			show = true;
-		else if (d.isUsb)
+		if (d.isCard || d.isUsb)
 			show = !d.isHdd || opts.listUsbHdd;
 		if (opts.listFixed)
 			show = true;
 		if (!show) {
-			logDebug(QStringLiteral("Ignoring %1 (%2%3)").arg(d.devPath, d.isUsb ? "USB HDD" : "fixed disk",
-				d.isUsb ? ", enable 'List USB Hard Drives'" : ""));
+			if (hidden && d.isHdd)
+				(*hidden)++;
+			logDebug(QStringLiteral("Ignoring %1 (%2%3)").arg(d.devPath,
+				d.isUsb ? "USB HDD" : (d.isCard ? "eMMC" : "fixed disk"),
+				d.isHdd ? ", enable 'List USB Hard Drives'" : ""));
 			continue;
 		}
 		list.append(d);
@@ -417,6 +453,9 @@ void DeviceMonitor::onReadable()
 				relevant = true;
 		}
 	}
+	// Events were dropped (the socket buffer was full): one of them may have been about a drive
+	if (n < 0 && errno == ENOBUFS)
+		relevant = true;
 	if (relevant)
 		m_debounce.start();
 }

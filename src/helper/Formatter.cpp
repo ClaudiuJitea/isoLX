@@ -78,7 +78,7 @@ bool formatPartition(const FormatRequest& req, QString* error)
 			argv << "-d" << req.populateDir;
 		break;
 	case FS_UDF:
-		argv << "--media-type=hd" << "--utf8";
+		argv << "--utf8" << "--media-type=hd";  // mkudffs wants the encoding first
 		if (!label.isEmpty())
 			argv << "--label=" + label;
 		argv << QStringLiteral("--blocksize=%1").arg(req.sectorSize);
@@ -89,7 +89,8 @@ bool formatPartition(const FormatRequest& req, QString* error)
 	}
 	argv << req.target;
 	proto::status(QStringLiteral("Formatting (%1)...").arg(fsName(req.fs)));
-	return runTool(argv, error);
+	// A full format writes the whole partition, which takes hours on a large hard drive
+	return req.quick ? runTool(argv, error) : runTool(argv, error, 0);
 }
 
 bool formatPersistence(const QString& target, bool casper, uint32_t sectorSize, bool quick, QString* error)

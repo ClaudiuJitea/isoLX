@@ -23,23 +23,32 @@ built on Linux tools (sysfs, udev, polkit) instead of Win32 APIs.
 - **Boot loaders**: Syslinux 4/6, GRUB2, Grub4DOS, ReactOS, FreeDOS (with keyboard and codepage)
 - **Windows media**: splits `install.wim` over 4 GB for FAT32; optional TPM/Secure Boot/RAM
   bypass, local account, regional settings, privacy and BitLocker options
+- **Windows To Go** (experimental): a Windows that runs from the drive, for UEFI and BIOS computers
 - **Linux live media**: persistent partitions for Ubuntu (`casper-rw`) and Debian (`persistence`),
   plus automatic label and boot config fix-ups
-- **Tools**: bad block check with fake drive detection, MD5/SHA-1/SHA-256/SHA-512 checksums,
-  saving a drive to a VHDX, VHD or raw image
+- **Verification**: optional read-back of the whole drive after writing; image checksums are
+  compared with a pasted one or a `SHA256SUMS` file; incomplete downloads are detected
+- **Tools**: bad block check with fake drive detection, saving a drive to a VHDX, VHD or raw image
+- **Fits the desktop**: light and dark appearance that follow the system, notifications, dock
+  progress, no suspend while writing, one window for the images you open
 - **Safe by design**: the GUI never runs as root; only whole USB/SD disks that are not system
   disks can be written
-- **38 languages**, including right-to-left scripts, with Rufus's translations
+- **38 languages**, including right-to-left scripts, with Rufus's translations (the strings that
+  only isoLX has are partly translated, and corrections are welcome: `res/loc/isolx.loc`)
 
 ## Screenshots
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/main-window.png" alt="Main window" width="380"><br><sub>Main window</sub></td>
-    <td align="center"><img src="docs/images/advanced-options.png" alt="Advanced drive and format options" width="380"><br><sub>Advanced options</sub></td>
+    <td align="center"><img src="docs/images/main-window.png" alt="Main window, dark" width="380"><br><sub>Dark appearance</sub></td>
+    <td align="center"><img src="docs/images/main-window-light.png" alt="Main window, light" width="380"><br><sub>Light appearance</sub></td>
   </tr>
   <tr>
+    <td align="center"><img src="docs/images/advanced-options.png" alt="Advanced drive and format options" width="380"><br><sub>Advanced options</sub></td>
     <td align="center"><img src="docs/images/translated-ui.png" alt="French user interface" width="380"><br><sub>Translated interface (French)</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/checksums.png" alt="Checksums compared with a SHA256SUMS file" width="380"><br><sub>Checksums</sub></td>
     <td align="center"><img src="docs/images/about.png" alt="About dialog" width="380"><br><sub>About</sub></td>
   </tr>
 </table>
@@ -51,14 +60,15 @@ Download the latest build from the [Releases](https://github.com/ClaudiuJitea/is
 **Debian / Ubuntu (.deb)**: built on Ubuntu 26.04, needs Qt 6.10 or newer.
 
 ```bash
-sudo apt install ./isolx_1.0.1_amd64.deb
+sudo apt install ./isolx_1.1.0_amd64.deb
 ```
 
-**AppImage**: any recent x86_64 distribution; Qt is bundled.
+**AppImage**: x86_64 distributions with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36...);
+Qt is bundled.
 
 ```bash
-chmod +x isoLX-1.0.1-x86_64.AppImage
-./isoLX-1.0.1-x86_64.AppImage
+chmod +x isoLX-1.1.0-x86_64.AppImage
+./isoLX-1.1.0-x86_64.AppImage
 ```
 
 isoLX runs the system's formatting tools. With the AppImage or a source build, install them yourself:
@@ -69,8 +79,8 @@ isoLX runs the system's formatting tools. With the AppImage or a source build, i
 | Fedora | `dosfstools exfatprogs ntfs-3g e2fsprogs polkit` (optional: `wimlib-utils udftools xz zstd unzip`) |
 | Arch | `dosfstools exfatprogs ntfs-3g e2fsprogs polkit` (optional: `wimlib udftools xz zstd unzip`) |
 
-`wimtools` is needed only for Windows images with an `install.wim` over 4 GB or with Windows
-customization options.
+`wimtools` is needed only for Windows images with an `install.wim` over 4 GB, with Windows
+customization options, or for Windows To Go.
 
 ## Usage
 
@@ -80,23 +90,32 @@ customization options.
 4. Authenticate when polkit asks: only the writing step runs with administrator rights.
 
 ```text
-isolx [--iso FILE] [--device /dev/sdX] [--log] [--lang fr-FR] [--verbose]
+isolx [--iso FILE] [--device /dev/sdX] [--new-instance] [--log] [--lang fr-FR] [--verbose]
+isolx --list-devices             # the drives that can be written to; works without a display
 ```
 
 | Shortcut | Action |
 |---|---|
+| `Ctrl+O` / `Ctrl+V` | Select an image / paste an image file |
+| `Ctrl+L` / `F5` | Log window / refresh devices |
+| `Ctrl+,` / `F1` | Settings / about |
 | `Alt+F` | List USB hard drives |
 | `Alt+E` | Dual BIOS/UEFI mode |
 | `Alt+A` | isoLX MBR on/off |
 | `Alt+B` | Fake drive detection on/off |
 | `Ctrl+Alt+Z` | Zero the whole drive on the next start |
-| `Ctrl+L` / `F5` | Log window / refresh devices |
 
-See `man isolx` for details.
+An image that is opened while isoLX is running goes to the window that is already there, unless
+that window is writing a drive. See `man isolx` for details.
+
+**Windows To Go** is an **Image option** of Windows images. It needs a fast drive of 32 GB or more
+and an NTFS file system. It is experimental: drives made from Microsoft's Windows PE start in
+virtual machines (UEFI and BIOS), but a complete Windows was not tested on real hardware.
 
 ## Build from source
 
-Requirements: CMake 3.21+, a C++17 compiler and Qt 6.2+ (`cmake g++ qt6-base-dev` on Debian/Ubuntu).
+Requirements: CMake 3.21+, a C++17 compiler, Qt 6.2+ and Qt's SVG plugin for the icons (`cmake g++
+qt6-base-dev qt6-svg-plugins` on Debian/Ubuntu; `libqt6svg6` on releases without `qt6-svg-plugins`).
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -113,6 +132,16 @@ packaging/appimage/build-appimage.sh  # -> build-appimage/isoLX-<version>-x86_64
 ```
 
 The AppImage script needs `linuxdeploy`, `linuxdeploy-plugin-qt` and `appimagetool` in the `PATH`.
+
+### Tests
+
+```bash
+cmake -S . -B build -DISOLX_TESTS=ON && cmake --build build && ctest --test-dir build --output-on-failure
+tests/vm/run.sh build            # isolx-helper as root, on an emulated USB stick (docker, qemu, /dev/kvm)
+```
+
+The first command tests the logic and the window; it needs no root and touches no drive (install
+`genisoimage` and `wimtools` for all of it). The second one runs every kind of job in a virtual machine.
 
 ## How it works
 
@@ -132,8 +161,10 @@ The AppImage script needs `linuxdeploy`, `linuxdeploy-plugin-qt` and `appimageto
 <details>
 <summary><b>Differences from Rufus</b></summary>
 
-- **Not available**: MS-DOS boot (needs Microsoft's `diskcopy.dll`; FreeDOS is offered),
-  Windows To Go (needs `bcdboot`), saving to FFU or ISO (need `dism`/`oscdimg`).
+- **Not available**: MS-DOS boot (needs Microsoft's `diskcopy.dll`; FreeDOS is offered), saving
+  to FFU or ISO (need `dism`/`oscdimg`).
+- **Windows To Go**: `wimlib-imagex` applies the image, and isoLX writes the boot configuration
+  (BCD) that `bcdboot` creates on Windows.
 - **WIM**: handled by the system `wimlib-imagex` tool. WIM indexes (versions, editions) are
   read by isoLX itself.
 - **Windows requirement bypass**: always done through `unattend.xml`, not through offline

@@ -16,6 +16,8 @@ class LogDialog : public QDialog {
 public:
 	explicit LogDialog(QWidget* parent = nullptr);
 	QString text() const;
+	// Puts the text of an earlier log before the current one
+	void restore(const QString& earlier);
 
 public slots:
 	void append(const QString& line);

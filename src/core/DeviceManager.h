@@ -44,7 +44,7 @@ struct DeviceInfo {
 	bool readOnly = false;
 	bool isUsb = false;
 	bool isCard = false;
-	bool isHdd = false;     // USB disk that looks like a hard drive (hidden unless "List USB Hard Drives")
+	bool isHdd = false;     // USB disk that looks like a hard drive, or eMMC (hidden unless "List USB Hard Drives")
 	bool isSystem = false;  // holds /, /boot, /home, swap ... never offered
 	QList<PartitionInfo> partitions;
 
@@ -58,12 +58,17 @@ struct EnumerateOptions {
 	bool listFixed = false;   // debug: list every non-system disk
 };
 
-// Enumerate block devices that are candidate targets.
-QList<DeviceInfo> enumerateDevices(const EnumerateOptions& opts);
+// Enumerate block devices that are candidate targets. 'hidden' counts the ones that
+// only opts.listUsbHdd would add.
+QList<DeviceInfo> enumerateDevices(const EnumerateOptions& opts, int* hidden = nullptr);
 // Read everything known about one disk (by kernel name, e.g. "sdb"). Valid=false if missing.
 bool queryDevice(const QString& name, DeviceInfo* out);
 // Names of the whole disks ("sda", "nvme0n1") that back mounted system paths or swap.
 QSet<QString> systemDisks();
+// Names of the whole disks that hold a file, through partitions, LUKS, LVM, btrfs...
+QSet<QString> disksOfFile(const QString& path);
+// The boot, RPMB and general purpose areas of an eMMC (mmcblk0boot0...): firmware, not disks
+bool isMmcHardwareArea(const QString& name);
 // Partition device path: sdb + 1 -> /dev/sdb1, nvme0n1 + 1 -> /dev/nvme0n1p1
 QString partitionPath(const QString& diskName, int number);
 

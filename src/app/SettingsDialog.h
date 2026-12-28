@@ -15,6 +15,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QPushButton;
 
 namespace isolx {
 
@@ -32,12 +33,17 @@ private:
 	void updateCacheSize();
 	UpdateChecker* m_updates;
 	QComboBox* m_language = nullptr;
+	QComboBox* m_theme = nullptr;
+	QCheckBox* m_notify = nullptr;
+	QCheckBox* m_eject = nullptr;
 	QComboBox* m_frequency = nullptr;
 	QLineEdit* m_updateUrl = nullptr;
 	QCheckBox* m_customMbr = nullptr;
 	QCheckBox* m_fakes = nullptr;
+	QCheckBox* m_dualBoot = nullptr;
 	QCheckBox* m_expert = nullptr;
 	QLabel* m_cacheSize = nullptr;
+	QPushButton* m_deleteCache = nullptr;
 	bool m_reset = false;
 };
 

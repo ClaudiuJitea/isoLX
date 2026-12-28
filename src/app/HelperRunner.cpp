@@ -28,6 +28,10 @@ HelperRunner::HelperRunner(QObject* parent) : QObject(parent)
 			emit logLine(err);
 	});
 	connect(&m_proc, &QProcess::finished, this, &HelperRunner::onFinished);
+	// The helper exits right after its result: don't wait forever if it doesn't
+	m_exitTimeout.setSingleShot(true);
+	m_exitTimeout.setInterval(10000);
+	connect(&m_exitTimeout, &QTimer::timeout, this, &HelperRunner::finish);
 }
 
 HelperRunner::~HelperRunner()
@@ -40,6 +44,10 @@ HelperRunner::~HelperRunner()
 
 bool HelperRunner::start(const Job& job, QString* error)
 {
+	if (isRunning()) {
+		*error = "The previous operation is still ending. Try again in a few seconds.";
+		return false;
+	}
 	const QString helper = findHelper();
 	if (helper.isEmpty()) {
 		*error = "Could not find isolx-helper. Reinstall isoLX.";
@@ -65,10 +73,12 @@ bool HelperRunner::start(const Job& job, QString* error)
 	}
 	m_buf.clear();
 	m_gotDone = false;
+	m_finished = false;
 	m_cancelRequested = false;
 	emit logLine(QStringLiteral("Starting %1 %2").arg(program, args.join(' ')));
 	m_proc.start(program, args);
 	if (!m_proc.waitForStarted(10000)) {
+		m_finished = true;
 		*error = QStringLiteral("Could not start the helper: %1").arg(m_proc.errorString());
 		return false;
 	}
@@ -134,27 +144,42 @@ void HelperRunner::handleLine(const QByteArray& line)
 		emit question(o["id"].toString(), o["title"].toString(), o["text"].toString(), buttons, o["details"].toString());
 	} else if (t == "done") {
 		m_gotDone = true;
-		emit finished(o["ok"].toBool(), o["error"].toString());
+		m_doneOk = o["ok"].toBool();
+		m_doneError = o["error"].toString();
+		m_exitTimeout.start();
 	}
 }
 
 void HelperRunner::onFinished(int exitCode, QProcess::ExitStatus status)
 {
 	onReadyRead();
-	if (m_gotDone)
+	if (m_finished)
 		return;
-	QString error;
+	if (m_gotDone) {
+		finish();
+		return;
+	}
+	// No result: the helper didn't start, or it didn't get to the end
+	m_finished = true;
 	if (status != QProcess::NormalExit)
-		error = "The helper crashed";
-	else if (exitCode == 126)
-		error = "Authentication was cancelled";
+		emit finished(Result::Failed, "The helper crashed");
+	else if (exitCode == 126)  // pkexec: the password dialog was dismissed
+		emit finished(Result::NotAuthorized, "Authentication was cancelled");
 	else if (exitCode == 127)
-		error = "Not authorized to write to drives (polkit denied the request)";
+		emit finished(Result::Failed, "Not authorized to write to drives (polkit denied the request)");
 	else if (m_cancelRequested)
-		error = "Cancelled";
+		emit finished(Result::Cancelled, "Cancelled");
 	else
-		error = QStringLiteral("The helper exited unexpectedly (code %1)").arg(exitCode);
-	emit finished(false, error);
+		emit finished(Result::Failed, QStringLiteral("The helper exited unexpectedly (code %1)").arg(exitCode));
+}
+
+void HelperRunner::finish()
+{
+	m_exitTimeout.stop();
+	if (m_finished)
+		return;
+	m_finished = true;
+	emit finished(m_doneOk ? Result::Ok : m_doneError == "Cancelled" ? Result::Cancelled : Result::Failed, m_doneError);
 }
 
 }  // namespace isolx

@@ -24,6 +24,7 @@ struct ExtractStats {
 	uint64_t skipped = 0;
 	QList<QPair<QString, QByteArray>> md5;  // ExtractOptions::computeMd5: ("/path", hex digest)
 	QStringList patched;                    // config files changed by fixConfig ("/path")
+	QStringList splitWims;                  // first parts of the split WIMs ("/sources/install.swm")
 };
 
 struct ExtractOptions {

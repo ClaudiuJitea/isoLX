@@ -33,7 +33,6 @@ struct Job {
 	QString imagePath;
 	QString compression;      // DD mode: decompressor to use
 	uint8_t extraPartitions = 0;
-	bool oldBiosFixes = false;
 	bool zeroDrive = false;   // Ctrl+Alt+Z in Rufus: zero the whole drive
 	bool verbose = false;
 	// BIOS boot (phase 2)
@@ -59,6 +58,16 @@ struct Job {
 	int unattendFlags = 0;           // UNATTEND_* options chosen in the Windows User Experience dialog
 	QString unattendXml;             // the answer file (created by the GUI, with the user's locale)
 	bool validateMd5 = false;        // Rufus "Enable runtime UEFI media validation"
+	// Read everything back once written, and compare it with the image
+	bool verifyWrite = false;
+	// Rufus "Create extended label and icon files": autorun.inf + autorun.ico
+	bool extendedLabel = false;
+	// Rufus "Add fixes for old BIOSes (extra partition, align, etc.)", MBR only
+	bool oldBiosFixes = false;
+	// Windows To Go: the image (edition) of the first install.wim to run from the drive, 0 = no
+	int winToGoIndex = 0;
+	// Ask the drive to eject its medium at the end: it can then be unplugged
+	bool ejectWhenDone = false;
 	// SaveImage
 	QString saveFormat;              // "img" (raw), "vhd" (fixed) or "vhdx" (dynamic)
 

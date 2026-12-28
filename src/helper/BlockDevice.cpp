@@ -21,7 +21,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
-#include <linux/fs.h>
+#include <scsi/sg.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -288,6 +288,42 @@ bool unmountAll(const QString& kernelName, QStringList* unmounted, QString* erro
 	return true;
 }
 
+bool ejectDrive(const QString& name, QString* error)
+{
+	QStringList unmounted;
+	if (!unmountAll(name, &unmounted, error))
+		return false;
+	const int fd = ::open(("/dev/" + name).toUtf8().constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0) {
+		*error = errnoString(errno);
+		return false;
+	}
+	auto command = [fd](std::initializer_list<unsigned char> bytes) {
+		std::vector<unsigned char> cdb(bytes);
+		unsigned char sense[32] = {};
+		sg_io_hdr_t io = {};
+		io.interface_id = 'S';
+		io.dxfer_direction = SG_DXFER_NONE;
+		io.cmdp = cdb.data();
+		io.cmd_len = (unsigned char)cdb.size();
+		io.sbp = sense;
+		io.mx_sb_len = sizeof(sense);
+		io.timeout = 60000;  // ms: the write cache may be large
+		if (ioctl(fd, SG_IO, &io) != 0)
+			return false;
+		return (io.info & SG_INFO_OK_MASK) == SG_INFO_OK;
+	};
+	ioctl(fd, BLKFLSBUF, 0);
+	command({ 0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0 });     // SYNCHRONIZE CACHE, that not every stick knows
+	command({ 0x1E, 0, 0, 0, 0, 0 });                 // PREVENT ALLOW MEDIUM REMOVAL: allow
+	const bool ok = command({ 0x1B, 0, 0, 0, 2, 0 }); // START STOP UNIT: eject
+	const int e = errno;
+	::close(fd);
+	if (!ok)
+		*error = e ? errnoString(e) : QStringLiteral("the drive refused the command");
+	return ok;
+}
+
 QStringList processesUsing(const QString& kernelName)
 {
 	QStringList out;
@@ -361,7 +397,7 @@ bool runTool(const QStringList& argv, QString* error, int timeoutMs)
 	};
 	while (!p.waitForFinished(200)) {
 		flush(false);
-		if (proto::cancelled() || t.elapsed() > timeoutMs) {
+		if (proto::cancelled() || (timeoutMs > 0 && t.elapsed() > timeoutMs)) {
 			p.kill();
 			p.waitForFinished(5000);
 			*error = proto::cancelled() ? QStringLiteral("Cancelled") :

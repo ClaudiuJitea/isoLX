@@ -115,6 +115,7 @@ struct WimImage {
 	int index = 0;             // 1-based, as wimlib and DISM count
 	QString name, displayName, description, editionId, arch;
 	uint16_t major = 0, minor = 0, build = 0, spBuild = 0;
+	uint64_t totalBytes = 0;   // size of the files once applied
 	QStringList languages;
 	QString label() const;     // DISPLAYNAME, else DESCRIPTION (unofficial images), else "Unknown Windows Version"
 };
@@ -136,6 +137,8 @@ struct ImageReport {
 	QString efiImgPath;        // path to an efi.img file
 	uint64_t imageSize = 0;
 	uint64_t projectedSize = 0;  // sum of file sizes when extracted
+	uint64_t missingBytes = 0;   // ISO shorter than its declared volume size (an incomplete download)
+	bool noBootMarker = false;   // compressed data that doesn't start with an MBR or a GPT
 	bool isIso = false;
 	bool isUdf = false;
 	int8_t isBootableImg = 0;  // > 0: has an MBR/GPT and can be written in DD mode

@@ -8,12 +8,17 @@
  */
 #pragma once
 
+#include "Verify.h"
+
+#include <QList>
 #include <QString>
 
 namespace isolx {
 
 class BlockDevice;
 
-bool writeImage(BlockDevice& dev, const QString& image, const QString& compression, QString* error);
+// With 'digests', the hash of every block written is added to it, for verifyBlocks()
+bool writeImage(BlockDevice& dev, const QString& image, const QString& compression, QList<BlockDigest>* digests,
+                QString* error);
 
 }  // namespace isolx

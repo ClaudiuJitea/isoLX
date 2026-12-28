@@ -3,9 +3,9 @@
  * Copyright © 2026 isoLX contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The isoLX look: a dark Ubuntu (Yaru) style theme with an orange accent, on top of Qt's
- * Fusion style, the same on every desktop,
- * and a set of line icons drawn in the theme colours.
+ * The isoLX look, on top of Qt's Fusion style: neutral greys with one orange accent, in a
+ * light and a dark variant that follow the desktop (or the user's choice), and a set of
+ * line icons drawn in the colours of the theme.
  */
 #pragma once
 
@@ -17,24 +17,23 @@ class QApplication;
 
 namespace isolx::theme {
 
-// Colours, for code that paints or needs to match the style sheet
-inline const QColor kWindow{ 0x23, 0x23, 0x23 };
-inline const QColor kSurface{ 0x2e, 0x2e, 0x2e };
-inline const QColor kBorder{ 0x3f, 0x3f, 0x3f };
-inline const QColor kText{ 0xef, 0xef, 0xef };
-inline const QColor kTextMuted{ 0x9f, 0x9f, 0x9f };
-inline const QColor kTextDisabled{ 0x68, 0x68, 0x68 };
-inline const QColor kAccent{ 0xe9, 0x54, 0x20 };
-inline const QColor kWarning{ 0xf5, 0xa5, 0x24 };
-inline const QColor kError{ 0xef, 0x53, 0x50 };
+enum class Mode { System, Light, Dark };
+// The "theme" setting: "system" (default), "light" or "dark"
+Mode modeFromString(const QString& s);
+QString modeToString(Mode m);
 
 // Style, palette, style sheet. Call once, after the QApplication is created.
-void apply(QApplication& app);
+void apply(QApplication& app, Mode mode);
+void setMode(Mode mode);
+bool isDark();
 
-// An icon of res/icons/ui (globe, info, settings, log, save, hash, chevron-right,
-// chevron-down, alert): muted when normal, white on hover, dim when disabled.
-// 'color' replaces the normal colour.
-QIcon icon(const QString& name, const QColor& color = QColor());
+// What an icon says, which gives its colour
+enum class Tone { Normal, Warning, Error, Success };
+QColor toneColor(Tone tone);
+
+// An icon of res/icons/ui (globe, info, settings, log, save, hash, chevron-right, copy...):
+// muted when normal, stronger on hover, dim when disabled. It follows the theme when it changes.
+QIcon icon(const QString& name, Tone tone = Tone::Normal);
 
 // The isoLX application icon, in several sizes
 QIcon appIcon();

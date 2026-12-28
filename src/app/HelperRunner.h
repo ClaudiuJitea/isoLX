@@ -12,6 +12,7 @@
 
 #include <QObject>
 #include <QProcess>
+#include <QTimer>
 
 namespace isolx {
 
@@ -20,6 +21,7 @@ class HelperRunner : public QObject {
 public:
 	explicit HelperRunner(QObject* parent = nullptr);
 	~HelperRunner() override;
+	enum class Result { Ok, Failed, Cancelled, NotAuthorized };
 	bool start(const Job& job, QString* error);
 	void cancel();
 	void answer(const QString& value);  // reply to question()
@@ -29,7 +31,8 @@ signals:
 	void logLine(const QString& msg);
 	void statusText(const QString& msg);
 	void progress(const QString& op, double percent, const QString& msg, quint64 done, quint64 total);
-	void finished(bool ok, const QString& error);
+	// Once the helper has exited: the drive is free, and another job can be started
+	void finished(HelperRunner::Result result, const QString& error);
 	// The helper waits for answer() with one of 'buttons'
 	void question(const QString& id, const QString& title, const QString& text, const QStringList& buttons,
 	              const QString& details);
@@ -41,7 +44,12 @@ private:
 
 	QProcess m_proc;
 	QByteArray m_buf;
+	void finish();
 	bool m_gotDone = false;
+	bool m_finished = true;
+	bool m_doneOk = false;
+	QString m_doneError;
+	QTimer m_exitTimeout;
 	bool m_cancelRequested = false;
 };
 

@@ -5,15 +5,17 @@
  */
 #include "LogDialog.h"
 
+#include <QClipboard>
 #include <QDateTime>
 #include <QDialogButtonBox>
 #include <QDir>
-#include <QFile>
 #include <QFileDialog>
 #include <QFontDatabase>
+#include <QGuiApplication>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QScrollBar>
 #include <QVBoxLayout>
 
@@ -31,9 +33,11 @@ LogDialog::LogDialog(QWidget* parent) : QDialog(parent)
 
 	auto* buttons = new QDialogButtonBox(this);
 	auto* clear = buttons->addButton(tr("Clear"), QDialogButtonBox::ResetRole);
+	auto* copy = buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
 	auto* saveBtn = buttons->addButton(tr("Save"), QDialogButtonBox::ActionRole);
 	buttons->addButton(QDialogButtonBox::Close);
 	connect(clear, &QPushButton::clicked, m_text, &QPlainTextEdit::clear);
+	connect(copy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(text()); });
 	connect(saveBtn, &QPushButton::clicked, this, &LogDialog::save);
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::hide);
 
@@ -45,6 +49,15 @@ LogDialog::LogDialog(QWidget* parent) : QDialog(parent)
 QString LogDialog::text() const
 {
 	return m_text->toPlainText();
+}
+
+void LogDialog::restore(const QString& earlier)
+{
+	if (earlier.isEmpty())
+		return;
+	const QString now = text();
+	m_text->setPlainText(now.isEmpty() ? earlier : earlier + "\n" + now);
+	m_text->verticalScrollBar()->setValue(m_text->verticalScrollBar()->maximum());
 }
 
 void LogDialog::append(const QString& line)
@@ -62,12 +75,10 @@ void LogDialog::save()
 	const QString path = QFileDialog::getSaveFileName(this, tr("Save log"), def, tr("Log files (*.log *.txt)"));
 	if (path.isEmpty())
 		return;
-	QFile f(path);
-	if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+	const QByteArray data = text().toUtf8() + '\n';
+	QSaveFile f(path);
+	if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit())
 		QMessageBox::warning(this, tr("Save log"), tr("Could not save the log: %1").arg(f.errorString()));
-		return;
-	}
-	f.write(m_text->toPlainText().toUtf8());
 }
 
 }  // namespace isolx

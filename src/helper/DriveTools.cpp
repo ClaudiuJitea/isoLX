@@ -8,12 +8,12 @@
 #include "BlockDevice.h"
 #include "Protocol.h"
 
+#include "core/DeviceManager.h"
 #include "core/Util.h"
 #include "core/VirtualDisk.h"
 
 #include <QDateTime>
 #include <QElapsedTimer>
-#include <QFileInfo>
 
 #include <cerrno>
 #include <cstdlib>
@@ -22,7 +22,6 @@
 #include <linux/fs.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <sys/sysmacros.h>
 #include <unistd.h>
 
 namespace isolx {
@@ -108,12 +107,7 @@ private:
 
 bool fileIsOnDisk(int fd, const QString& kernelName)
 {
-	struct stat st;
-	if (fstat(fd, &st) != 0)
-		return false;
-	const QString sys = QFileInfo(QStringLiteral("/sys/dev/block/%1:%2").arg(major(st.st_dev)).arg(minor(st.st_dev)))
-		.canonicalFilePath();
-	return !sys.isEmpty() && (sys.endsWith("/" + kernelName) || sys.contains("/" + kernelName + "/"));
+	return disksOfFile(QStringLiteral("/proc/self/fd/%1").arg(fd)).contains(kernelName);
 }
 
 bool saveDrive(BlockDevice& dev, int outFd, const QString& format, QString* error)
@@ -128,13 +122,14 @@ bool saveDrive(BlockDevice& dev, int outFd, const QString& format, QString* erro
 	}
 	struct Free { char* p; ~Free() { free(p); } } guard{ buf };
 
-	VhdxWriter writer;
-	if (vhdx && !writer.create(outFd, size, dev.sectorSize() == 4096 ? 4096 : 512, error))
-		return false;
-	if (!vhdx && ftruncate(outFd, 0) != 0) {
+	// An existing file is overwritten
+	if (ftruncate(outFd, 0) != 0) {
 		*error = QStringLiteral("Could not truncate the image: %1").arg(strerror(errno));
 		return false;
 	}
+	VhdxWriter writer;
+	if (vhdx && !writer.create(outFd, size, dev.sectorSize() == 4096 ? 4096 : 512, error))
+		return false;
 	proto::status(QStringLiteral("Saving to %1 image...").arg(format == "img" ? "raw" : format.toUpper()));
 	posix_fadvise(dev.fd(), 0, 0, POSIX_FADV_SEQUENTIAL);
 	QElapsedTimer report;

@@ -14,7 +14,7 @@ MAINTAINER="${MAINTAINER:-isoLX contributors <https://github.com/ClaudiuJitea/is
 rm -rf "$PKG"
 cmake -S "$SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
 	${ISOLX_UPDATE_URL:+-DISOLX_UPDATE_URL="$ISOLX_UPDATE_URL"}
-cmake --build "$BUILD" -j"$(nproc)"
+cmake --build "$BUILD" -j"${JOBS:-$(nproc)}"
 DESTDIR="$PKG" cmake --install "$BUILD" --strip
 gzip -9n "$PKG/usr/share/man/man1/isolx.1"
 
@@ -35,7 +35,7 @@ Version: $VERSION
 Architecture: $ARCH
 Maintainer: $MAINTAINER
 Installed-Size: $(du -sk "$PKG/usr" | cut -f1)
-Depends: $SHLIBS, pkexec | policykit-1, dosfstools, exfatprogs, ntfs-3g, e2fsprogs, udev, mount
+Depends: $SHLIBS, pkexec | policykit-1, dosfstools, exfatprogs, ntfs-3g, e2fsprogs, udev, mount, qt6-svg-plugins
 Recommends: wimtools, udftools, xz-utils, zstd, unzip, bzip2
 Section: admin
 Priority: optional
